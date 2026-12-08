@@ -242,10 +242,25 @@
                 }
             }
 
+            function getPageRange(current, total) {
+                if (total <= 7) {
+                    return Array.from({ length: total }, (_, idx) => idx + 1);
+                }
+                const pages = [1];
+                const start = Math.max(2, current - 1);
+                const end = Math.min(total - 1, current + 1);
+                if (start > 2) pages.push('...');
+                for (let i = start; i <= end; i++) pages.push(i);
+                if (end < total - 1) pages.push('...');
+                pages.push(total);
+                return pages;
+            }
+
             function renderPagination() {
                 if (!pagination) return;
                 const totalPages = Math.ceil(totalCount / perPage) || 1;
                 if (currentPage > totalPages) currentPage = totalPages;
+                if (currentPage < 1) currentPage = 1;
 
                 if (totalPages <= 1) {
                     pagination.innerHTML = '';
@@ -255,40 +270,44 @@
 
                 pagination.style.display = 'block';
 
-                const prevArrow = `<svg xmlns="http://www.w3.org/2000/svg" width="22.51" height="20.443" viewbox="0 0 512 512"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="48" d="M244 400L100 256l144-144M120 256h292"/></svg>`;
-                const nextArrow = `<svg xmlns="http://www.w3.org/2000/svg" width="22.51" height="20.443" viewbox="0 0 512 512"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="48" d="M268 112l144 144-144 144M392 256H100"/></svg>`;
+                const prevArrow = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"></polyline></svg>`;
+                const nextArrow = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>`;
 
+                const pageItems = getPageRange(currentPage, totalPages);
                 let pageNumbers = '';
-                for (let i = 1; i <= totalPages; i++) {
-                    if (i === currentPage) {
-                        pageNumbers += `<li class="pagination__list"><span class="pagination__item pagination__item--current">${i}</span></li>`;
+                pageItems.forEach(item => {
+                    if (item === '...') {
+                        pageNumbers += `<li class="pagination__list"><span class="pagination__item pagination__item--ellipsis" aria-hidden="true">&hellip;</span></li>`;
+                    } else if (item === currentPage) {
+                        pageNumbers += `<li class="pagination__list"><span class="pagination__item pagination__item--current" aria-current="page" aria-label="Current page, page ${item}">${item}</span></li>`;
                     } else {
-                        pageNumbers += `<li class="pagination__list"><button type="button" class="pagination__item link" data-page="${i}">${i}</button></li>`;
+                        pageNumbers += `<li class="pagination__list"><button type="button" class="pagination__item link" data-page="${item}" aria-label="Go to page ${item}">${item}</button></li>`;
                     }
-                }
+                });
 
-                const prevDisabled = currentPage <= 1 ? 'disabled' : '';
-                const prevData = currentPage > 1 ? `data-page="${currentPage - 1}"` : '';
-                const nextDisabled = currentPage >= totalPages ? 'disabled' : '';
-                const nextData = currentPage < totalPages ? `data-page="${currentPage + 1}"` : '';
+                const isFirst = currentPage <= 1;
+                const isLast = currentPage >= totalPages;
+                const startItem = totalCount > 0 ? (currentPage - 1) * perPage + 1 : 0;
+                const endItem = Math.min(currentPage * perPage, totalCount);
 
                 pagination.innerHTML = `
-                    <nav class="pagination">
+                    <nav class="pagination" aria-label="Fabrics pagination">
                         <ul class="pagination__wrapper">
                             <li class="pagination__list">
-                                <button type="button" class="pagination__item pagination__item--arrow link ${prevDisabled}" ${prevData} style="${currentPage <= 1 ? 'opacity:0.5;cursor:not-allowed;' : ''}">
+                                <button type="button" class="pagination__item pagination__item--arrow link${isFirst ? ' disabled' : ''}" ${isFirst ? 'disabled aria-disabled="true" title="You are on the first page" aria-label="Previous page (unavailable on first page)"' : `data-page="${currentPage - 1}" title="Previous page (Page ${currentPage - 1})" aria-label="Go to page ${currentPage - 1}"`}>
                                     ${prevArrow}
-                                    <span class="visually-hidden">page left arrow</span>
+                                    <span class="pagination__arrow-label">Prev</span>
                                 </button>
                             </li>
                             ${pageNumbers}
                             <li class="pagination__list">
-                                <button type="button" class="pagination__item pagination__item--arrow link ${nextDisabled}" ${nextData} style="${currentPage >= totalPages ? 'opacity:0.5;cursor:not-allowed;' : ''}">
+                                <button type="button" class="pagination__item pagination__item--arrow link${isLast ? ' disabled' : ''}" ${isLast ? 'disabled aria-disabled="true" title="You are on the last page" aria-label="Next page (unavailable on last page)"' : `data-page="${currentPage + 1}" title="Next page (Page ${currentPage + 1})" aria-label="Go to page ${currentPage + 1}"`}>
+                                    <span class="pagination__arrow-label">Next</span>
                                     ${nextArrow}
-                                    <span class="visually-hidden">page right arrow</span>
                                 </button>
                             </li>
                         </ul>
+                        <p class="pagination__summary">Page ${currentPage} of ${totalPages} &middot; Showing ${startItem}&ndash;${endItem} of ${totalCount} fabrics</p>
                     </nav>
                 `;
             }
@@ -310,8 +329,10 @@
             if (pagination) {
                 pagination.addEventListener('click', (e) => {
                     const btn = e.target.closest('button');
-                    if (!btn || !btn.dataset.page) return;
-                    currentPage = parseInt(btn.dataset.page, 10);
+                    if (!btn || btn.disabled || !btn.dataset.page) return;
+                    const target = parseInt(btn.dataset.page, 10);
+                    if (!Number.isInteger(target) || target === currentPage || target < 1) return;
+                    currentPage = target;
                     fetchFabrics();
                     grid.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 });

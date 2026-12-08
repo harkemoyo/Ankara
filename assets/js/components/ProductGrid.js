@@ -244,11 +244,15 @@ export default class ProductGrid {
 
         if (this.state.error) {
             this.el.appendChild(this.renderError());
+            const pg = document.getElementById('pagination-container');
+            if (pg) { pg.innerHTML = ''; pg.style.display = 'none'; }
             return;
         }
 
         if (this.state.products.length === 0) {
             this.el.appendChild(this.renderEmpty());
+            const pg = document.getElementById('pagination-container');
+            if (pg) { pg.innerHTML = ''; pg.style.display = 'none'; }
             return;
         }
 
@@ -260,74 +264,147 @@ export default class ProductGrid {
         this.renderPagination();
     }
 
+    getPageRange(current, total) {
+        if (total <= 7) {
+            return Array.from({ length: total }, (_, idx) => idx + 1);
+        }
+        const pages = [1];
+        const start = Math.max(2, current - 1);
+        const end = Math.min(total - 1, current + 1);
+        if (start > 2) pages.push('...');
+        for (let i = start; i <= end; i++) pages.push(i);
+        if (end < total - 1) pages.push('...');
+        pages.push(total);
+        return pages;
+    }
+
     renderPagination() {
         const container = document.getElementById('pagination-container');
         if (!container) return;
-        
+
         container.innerHTML = '';
-        
-        if (!this.state.pagination || this.state.pagination.totalPages <= 1) {
+
+        const totalPages = Number(this.state.pagination?.totalPages) || 1;
+        const page = Math.min(Math.max(Number(this.state.pagination?.page) || 1, 1), totalPages);
+        const total = Number(this.state.pagination?.total) || 0;
+
+        if (!this.state.pagination || totalPages <= 1) {
             container.style.display = 'none';
             return;
         }
-        
+
         container.style.display = 'block';
 
-        const { page, totalPages } = this.state.pagination;
-
-        const nav = this.createEl('nav', 'pagination');
+        const nav = this.createEl('nav', 'pagination', { 'aria-label': 'Product pagination' });
         const ul = this.createEl('ul', 'pagination__wrapper');
 
-        // Prev Arrow
+        const isFirstPage = page <= 1;
+        const isLastPage = page >= totalPages;
+
+        // Prev Button
         const liPrev = this.createEl('li', 'pagination__list');
-        const aPrev = this.createEl('button', `pagination__item pagination__item--arrow link ${page <= 1 ? 'disabled' : ''}`);
-        aPrev.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="22.51" height="20.443" viewbox="0 0 512 512"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="48" d="M244 400L100 256l144-144M120 256h292"/></svg><span class="visually-hidden">page left arrow</span>`;
-        if (page > 1) {
+        const prevAttrs = {
+            type: 'button',
+            'aria-label': isFirstPage ? 'Previous page (unavailable on first page)' : `Go to page ${page - 1}`,
+            title: isFirstPage ? 'You are on the first page' : `Previous page (Page ${page - 1})`
+        };
+        if (isFirstPage) {
+            prevAttrs.disabled = '';
+            prevAttrs['aria-disabled'] = 'true';
+        }
+        const aPrev = this.createEl(
+            'button',
+            `pagination__item pagination__item--arrow link${isFirstPage ? ' disabled' : ''}`,
+            prevAttrs
+        );
+        aPrev.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"></polyline></svg><span class="pagination__arrow-label">Prev</span>`;
+        if (!isFirstPage) {
             aPrev.addEventListener('click', () => this.goToPage(page - 1));
-        } else {
-            aPrev.disabled = true;
-            aPrev.style.opacity = 0.5;
-            aPrev.style.cursor = 'not-allowed';
         }
         liPrev.appendChild(aPrev);
         ul.appendChild(liPrev);
 
-        // Page Numbers
-        for (let i = 1; i <= totalPages; i++) {
+        // Page Numbers (with smart ellipsis)
+        const pageItems = this.getPageRange(page, totalPages);
+        pageItems.forEach(item => {
             const li = this.createEl('li', 'pagination__list');
-            if (i === page) {
-                const span = this.createEl('span', 'pagination__item pagination__item--current', {}, i.toString());
+            if (item === '...') {
+                const dots = this.createEl('span', 'pagination__item pagination__item--ellipsis', { 'aria-hidden': 'true' }, '…');
+                li.appendChild(dots);
+            } else if (item === page) {
+                const span = this.createEl(
+                    'span',
+                    'pagination__item pagination__item--current',
+                    { 'aria-current': 'page', 'aria-label': `Current page, page ${item}` },
+                    item.toString()
+                );
                 li.appendChild(span);
             } else {
-                const a = this.createEl('button', 'pagination__item link', {}, i.toString());
-                a.addEventListener('click', () => this.goToPage(i));
+                const a = this.createEl(
+                    'button',
+                    'pagination__item link',
+                    { type: 'button', 'aria-label': `Go to page ${item}` },
+                    item.toString()
+                );
+                a.addEventListener('click', () => this.goToPage(item));
                 li.appendChild(a);
             }
             ul.appendChild(li);
-        }
+        });
 
-        // Next Arrow
+        // Next Button
         const liNext = this.createEl('li', 'pagination__list');
-        const aNext = this.createEl('button', `pagination__item pagination__item--arrow link ${page >= totalPages ? 'disabled' : ''}`);
-        aNext.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="22.51" height="20.443" viewbox="0 0 512 512"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="48" d="M268 112l144 144-144 144M392 256H100"/></svg><span class="visually-hidden">page right arrow</span>`;
-        if (page < totalPages) {
+        const nextAttrs = {
+            type: 'button',
+            'aria-label': isLastPage ? 'Next page (unavailable on last page)' : `Go to page ${page + 1}`,
+            title: isLastPage ? 'You are on the last page' : `Next page (Page ${page + 1})`
+        };
+        if (isLastPage) {
+            nextAttrs.disabled = '';
+            nextAttrs['aria-disabled'] = 'true';
+        }
+        const aNext = this.createEl(
+            'button',
+            `pagination__item pagination__item--arrow link${isLastPage ? ' disabled' : ''}`,
+            nextAttrs
+        );
+        aNext.innerHTML = `<span class="pagination__arrow-label">Next</span><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>`;
+        if (!isLastPage) {
             aNext.addEventListener('click', () => this.goToPage(page + 1));
-        } else {
-            aNext.disabled = true;
-            aNext.style.opacity = 0.5;
-            aNext.style.cursor = 'not-allowed';
         }
         liNext.appendChild(aNext);
         ul.appendChild(liNext);
 
         nav.appendChild(ul);
+
+        // Helpful status caption
+        const perPage = 12;
+        const startItem = total > 0 ? (page - 1) * perPage + 1 : 0;
+        const endItem = Math.min(page * perPage, total);
+        const summaryText = total > 0
+            ? `Page ${page} of ${totalPages} · Showing ${startItem}–${endItem} of ${total} items`
+            : `Page ${page} of ${totalPages}`;
+        const summary = this.createEl('p', 'pagination__summary', {}, summaryText);
+        nav.appendChild(summary);
+
         container.appendChild(nav);
     }
 
-    goToPage(page) {
+    goToPage(targetPage) {
+        const currentPage = Number(this.state.pagination?.page) || 1;
+        const totalPages = Number(this.state.pagination?.totalPages) || 1;
+        const nextPage = Number(targetPage);
+        if (!Number.isInteger(nextPage) || nextPage === currentPage || nextPage < 1 || nextPage > totalPages) {
+            return;
+        }
         const params = new URLSearchParams(window.location.search);
-        params.set('page', page);
-        const newUrl = `${window.location.pathname}?${params.toString()}`;
+        if (nextPage === 1) {
+            params.delete('page');
+        } else {
+            params.set('page', nextPage);
+        }
+        const qs = params.toString();
+        const newUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
         window.history.pushState({}, '', newUrl);
         window.scrollTo({ top: 0, behavior: 'smooth' });
         this.fetchProducts();

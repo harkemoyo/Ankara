@@ -6,6 +6,7 @@ const cors = require('cors');
 
 const apiRoutes = require('../../src/routes/api');
 const { getSitemap } = require('../../src/controllers/sitemapController');
+const { renderProductPage } = require('../../src/controllers/productPageController');
 const { generalApiLimiter } = require('../../src/middleware/rateLimit');
 
 const app = express();
@@ -65,8 +66,10 @@ app.use(express.json({
 }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
-// Sitemap
+// Sitemap & Server-Rendered Product Pages (SEO, Open Graph, Canonical, JSON-LD, 404)
 app.get('/sitemap.xml', getSitemap);
+app.get('/product/:handle', renderProductPage);
+app.get('/products/:handle', renderProductPage);
 
 // Apply broad soft rate-limiter to /api while exempting Paystack webhooks
 app.use('/api', (req, res, next) => {

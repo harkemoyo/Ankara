@@ -84,6 +84,99 @@ router.get('/theme', productController.getTheme);
 router.put('/theme', requireAdmin, productController.updateTheme);
 router.get('/sale-check', productController.hasSaleProducts);
 
+// Shopify-style Metafields (Custom Data) routes
+router.get('/metafield-definitions', async (req, res) => {
+    try {
+        const definitions = await productService.getMetafieldDefinitions();
+        res.json({ definitions });
+    } catch (error) {
+        console.error('Failed to fetch metafield definitions:', error);
+        res.status(500).json({ error: 'Failed to load metafield definitions' });
+    }
+});
+
+router.post('/admin/metafield-definitions', requireAdmin, async (req, res) => {
+    try {
+        const definition = await productService.saveMetafieldDefinition(req.body || {});
+        const definitions = await productService.getMetafieldDefinitions();
+        res.status(201).json({ success: true, definition, definitions });
+    } catch (error) {
+        console.error('Failed to save metafield definition:', error);
+        res.status(400).json({ error: error.message || 'Failed to save metafield definition' });
+    }
+});
+
+router.delete('/admin/metafield-definitions/:id', requireAdmin, async (req, res) => {
+    try {
+        await productService.deleteMetafieldDefinition(req.params.id);
+        const definitions = await productService.getMetafieldDefinitions();
+        res.json({ success: true, definitions });
+    } catch (error) {
+        console.error('Failed to delete metafield definition:', error);
+        res.status(400).json({ error: error.message || 'Failed to delete metafield definition' });
+    }
+});
+
+router.get('/products/:id/metafields', async (req, res) => {
+    try {
+        const metafields = await productService.getProductMetafields(req.params.id);
+        res.json({ metafields });
+    } catch (error) {
+        console.error('Failed to fetch product metafields:', error);
+        res.status(500).json({ error: 'Failed to fetch product metafields' });
+    }
+});
+
+router.put('/admin/products/:id/metafields', requireAdmin, async (req, res) => {
+    try {
+        const entries = Array.isArray(req.body?.metafields) ? req.body.metafields : [];
+        const metafields = await productService.saveProductMetafields(req.params.id, entries);
+        res.json({ success: true, metafields });
+    } catch (error) {
+        console.error('Failed to save product metafields:', error);
+        res.status(400).json({ error: error.message || 'Failed to save product metafields' });
+    }
+});
+
+// Fabric colour swatch image upload — compresses to crisp 320x320 square WebP in products/swatches/
+router.post('/upload/swatch', requireAdmin, (req, res, next) => {
+    upload.single('file')(req, res, (err) => {
+        if (err) {
+            const status = err.statusCode || (err.code === 'LIMIT_FILE_SIZE' ? 413 : 400);
+            return res.status(status).json({ error: err.message || 'Invalid swatch upload' });
+        }
+        next();
+    });
+}, async (req, res) => {
+    try {
+        if (!req.file) return res.status(400).json({ error: 'No swatch image uploaded' });
+        const mime = String(req.file.mimetype || '').toLowerCase();
+        if (!ALLOWED_IMAGE_MIMES.has(mime)) {
+            return res.status(400).json({ error: 'Swatches must be an image file (JPG, PNG, WebP, GIF, AVIF)' });
+        }
+        const baseName = req.file.originalname.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60) || 'swatch';
+        const fileName = `swatches/${baseName}-${Date.now()}.webp`;
+        let swatchBuffer;
+        try {
+            swatchBuffer = await sharp(req.file.buffer)
+                .resize({ width: 320, height: 320, fit: 'cover', position: 'centre' })
+                .webp({ quality: 82 })
+                .toBuffer();
+        } catch (_) {
+            swatchBuffer = req.file.buffer;
+        }
+        const { error: uploadError } = await supabaseAdmin.storage
+            .from('products')
+            .upload(fileName, swatchBuffer, { contentType: 'image/webp', upsert: true });
+        if (uploadError) throw uploadError;
+        const { data: urlData } = supabaseAdmin.storage.from('products').getPublicUrl(fileName);
+        res.json({ url: urlData.publicUrl, fileName, sizeBytes: swatchBuffer.length });
+    } catch (error) {
+        console.error('Swatch upload error:', error);
+        res.status(500).json({ error: 'Failed to upload swatch image' });
+    }
+});
+
 const sharp = require('sharp');
 
 async function processImageToWebpUnder100KB(buffer) {

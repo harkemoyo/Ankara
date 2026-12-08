@@ -60,17 +60,15 @@ export default class ProductCard {
         thumbnailLink.append(mainImg, secondaryImg);
         thumbnailWrap.appendChild(thumbnailLink);
 
-        // Badges
+        // Badges — strictly for Sale items only (stock status is shown inside the product page)
         const isSalePage = window.location.pathname.includes('/sale') || window.location.pathname === '/sale' || window.location.pathname.endsWith('/sale') || window.location.search.includes('collection=sale');
         const priceNum = parseFloat(product.price) || 0;
         const compareAtNum = parseFloat(product.compare_at_price) || 0;
         const discountPct = Number(product.discount_percent) || ((compareAtNum > priceNum && priceNum > 0) ? Math.round(((compareAtNum - priceNum) / compareAtNum) * 100) : 0);
         const hasDiscount = discountPct > 0 && discountPct < 100;
+        const invQty = (product.inventory_quantity !== null && product.inventory_quantity !== undefined) ? parseInt(product.inventory_quantity, 10) : null;
 
-        if (!product.in_stock) {
-            const badge = this.createEl('span', 'product__card--badge sold-out-badge', {}, 'Sold Out');
-            thumbnailWrap.appendChild(badge);
-        } else if (hasDiscount) {
+        if (hasDiscount) {
             const badge = this.createEl('span', 'product__card--badge sale-badge', {
                 style: 'background-color: #ED1D24; color: #fff;'
             }, `-${discountPct}%`);
@@ -84,6 +82,15 @@ export default class ProductCard {
 
         // Action overlay buttons on hover
         if (product.in_stock) {
+            // Pick first in-stock variant when product uses size x colour variants
+            const variants = Array.isArray(product.variants) ? product.variants : [];
+            const firstInStockVar = variants.find(v => (parseInt(v.stock, 10) || 0) > 0) || null;
+            const defaultSize = firstInStockVar?.option1 || (product.sizes && product.sizes.length > 0 ? product.sizes[0] : 'M');
+            const defaultColor = firstInStockVar?.option2 || (product.colors && product.colors.length > 0 ? product.colors[0].label : '');
+            const defaultMaxStock = firstInStockVar
+                ? parseInt(firstInStockVar.stock, 10)
+                : (invQty && invQty > 0 ? invQty : null);
+
             // Quick Add to Cart button
             const addBtn = this.createEl('button', 'product__card--action-btn js-cart-add-btn', {
                 'type': 'button',
@@ -94,16 +101,18 @@ export default class ProductCard {
             addBtn.addEventListener('click', (e) => {
                 e.preventDefault();
                 e.stopPropagation();
-                
+
                 window.dispatchEvent(new CustomEvent('cart:add', {
                     detail: {
                         id: product.handle,
                         title: product.title,
                         price: product.price,
-                        image: primaryImage,
+                        image: firstInStockVar?.image || primaryImage,
                         qty: 1,
-                        size: (product.sizes && product.sizes.length > 0) ? product.sizes[0] : 'M',
-                        color: (product.colors && product.colors.length > 0) ? product.colors[0].label : ''
+                        size: defaultSize,
+                        color: defaultColor,
+                        variantId: firstInStockVar?.id || null,
+                        maxStock: defaultMaxStock
                     }
                 }));
             });
@@ -136,7 +145,7 @@ export default class ProductCard {
         const title = this.createEl('h3', 'product__card--title', {}, product.title);
         titleLink.appendChild(title);
 
-        // Color Swatches
+        // Color Swatches (Shopify-style: dedicated fabric swatch image, else hex colour, else gallery photo)
         let swatchesContainer = null;
         if (product.colors && Array.isArray(product.colors) && product.colors.length > 0) {
             swatchesContainer = this.createEl('div', 'product-card__swatches');
@@ -147,26 +156,39 @@ export default class ProductCard {
                     'title': color.label,
                     'type': 'button'
                 });
-                
-                const swatchImgUrl = color.image || primaryImage;
-                const swatchImg = this.createEl('img', 'swatch-img', {
-                    src: swatchImgUrl,
-                    alt: color.label
-                });
-                swatch.appendChild(swatchImg);
+
+                const linkedPhotoUrl = color.image || color.swatch_image || primaryImage;
+                if (color.swatch_image) {
+                    const swatchImg = this.createEl('img', 'swatch-img', {
+                        src: color.swatch_image,
+                        alt: color.label
+                    });
+                    swatch.appendChild(swatchImg);
+                } else if (color.hex) {
+                    const dot = this.createEl('span', 'swatch-hex-dot', {
+                        style: `display:block;width:100%;height:100%;border-radius:50%;background:${color.hex};`
+                    });
+                    swatch.appendChild(dot);
+                } else {
+                    const swatchImg = this.createEl('img', 'swatch-img', {
+                        src: linkedPhotoUrl,
+                        alt: color.label
+                    });
+                    swatch.appendChild(swatchImg);
+                }
 
                 swatch.addEventListener('click', (e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    
+
                     Array.from(swatchesContainer.children).forEach(btn => {
                         btn.setAttribute('aria-pressed', 'false');
                         btn.classList.remove('is-active');
                     });
                     swatch.setAttribute('aria-pressed', 'true');
                     swatch.classList.add('is-active');
-                    
-                    mainImg.src = swatchImgUrl;
+
+                    mainImg.src = linkedPhotoUrl;
                     thumbnailLink.href = `/product/${product.handle}?color=${encodeURIComponent(color.label)}`;
                     titleLink.href = `/product/${product.handle}?color=${encodeURIComponent(color.label)}`;
                 });

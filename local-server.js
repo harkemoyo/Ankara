@@ -3,6 +3,7 @@ const express = require('express');
 const path = require('path');
 const cors = require('cors');
 const apiRoutes = require('./src/routes/api');
+const { renderProductPage } = require('./src/controllers/productPageController');
 
 // Fail fast on missing critical configuration rather than surfacing it
 // as an opaque 500 during checkout.
@@ -81,13 +82,9 @@ app.get('/shop/:handle', (req, res) => {
     res.sendFile(path.join(__dirname, 'shop.html'));
 });
 
-// Route path-based product requests to product.html
-app.get('/product/:handle', (req, res) => {
-    res.sendFile(path.join(__dirname, 'product.html'));
-});
-app.get('/products/:handle', (req, res) => {
-    res.sendFile(path.join(__dirname, 'product.html'));
-});
+// Server-rendered product pages (real SEO, Open Graph, JSON-LD, and 404 on invalid/draft handles)
+app.get('/product/:handle', renderProductPage);
+app.get('/products/:handle', renderProductPage);
 
 // Route clean collection aliases to shop.html
 app.get(['/menswear', '/womenswear', '/unisex', '/new-arrivals', '/nova', '/nova-collection'], (req, res) => {

@@ -7,7 +7,7 @@ export default class CartDrawer {
     }
 
     handleAddToCart(item) {
-        // item: { id, title, price, image, qty, size, color }
+        // item: { id, title, price, image, qty, size, color, variantId, maxStock, madeToMeasure }
         if (typeof window.addToCart === 'function') {
             window.addToCart({
                 id: item.id,
@@ -16,7 +16,10 @@ export default class CartDrawer {
                 image: item.image,
                 qty: item.qty || 1,
                 size: item.size || 'M',
-                color: item.color || ''
+                color: item.color || '',
+                variantId: item.variantId || null,
+                maxStock: item.maxStock ?? null,
+                madeToMeasure: Boolean(item.madeToMeasure)
             });
             
             // Open minicart UI

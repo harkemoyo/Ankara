@@ -3,7 +3,14 @@
   "builds": [
     {
       "src": "assets/api/handler.js",
-      "use": "@vercel/node"
+      "use": "@vercel/node",
+      "config": {
+        "includeFiles": [
+          "product.html",
+          "404.html",
+          "data/theme-sections.json"
+        ]
+      }
     },
     {
       "src": "*.html",
@@ -60,11 +67,11 @@
     },
     {
       "src": "/product/([^/]+)",
-      "dest": "/product.html"
+      "dest": "/assets/api/handler.js"
     },
     {
       "src": "/products/([^/]+)",
-      "dest": "/product.html"
+      "dest": "/assets/api/handler.js"
     },
     {
       "src": "/(menswear|womenswear|unisex|new-arrivals|nova|nova-collection)",

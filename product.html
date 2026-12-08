@@ -357,36 +357,40 @@
             margin-left: 0.5rem;
         }
 
-        /* Swatch Square Image Buttons (Shopify-style) */
-        .swatch-btn {
-            width: 7rem;
-            height: 7rem;
-            border-radius: 6px;
-            border: 2px solid var(--border-color);
-            padding: 3px;
+        /* Swatch Circular Image/Fabric Buttons (Compact Shopify-style) */
+        #colour-options .swatch-btn {
+            width: 3.6rem;
+            height: 3.6rem;
+            border-radius: 50%;
+            border: 1.5px solid var(--border-color);
+            padding: 2px;
             background: #fff;
             cursor: pointer;
             overflow: hidden;
             transition: all 0.2s ease;
-            display: inline-block;
-            margin-right: 0.8rem;
-            margin-bottom: 0.8rem;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
         }
 
-        .swatch-btn:hover {
-            border-color: var(--primary-color);
+        #colour-options .swatch-btn:hover {
+            border-color: var(--burgundy-color, #800020);
+            transform: scale(1.06);
         }
 
-        .swatch-btn.active {
-            border-color: var(--primary-color);
-            box-shadow: 0 0 0 1px var(--primary-color);
+        #colour-options .swatch-btn.active,
+        #colour-options .swatch-btn[aria-pressed="true"] {
+            border: 1.5px solid var(--burgundy-color, #800020);
+            box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px var(--burgundy-color, #800020);
         }
 
-        .swatch-img {
+        #colour-options .swatch-img {
             width: 100%;
             height: 100%;
-            border-radius: 4px;
+            border-radius: 50%;
             object-fit: cover;
+            display: block;
         }
 
         /* Size Swatch Buttons */
@@ -1354,6 +1358,162 @@
             color: var(--foreground-sub-color);
             line-height: 1.4;
         }
+
+        /* Shopify-style Stock Status, Sale Pill, Sold-Out Variants, Metafields & 404 */
+        .product-sale-pill {
+            display: inline-flex;
+            align-items: center;
+            padding: 0.25rem 0.9rem;
+            border-radius: 999px;
+            background: #ED1D24;
+            color: #ffffff;
+            font-size: 1.2rem;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            margin-left: 1rem;
+            vertical-align: middle;
+        }
+
+        .product-stock-status {
+            display: none;
+            align-items: center;
+            gap: 0.7rem;
+            margin: 0.8rem 0 0.4rem;
+            font-size: 1.35rem;
+            font-weight: 600;
+        }
+
+        .product-stock-status.is-visible {
+            display: inline-flex;
+        }
+
+        .product-stock-dot {
+            width: 9px;
+            height: 9px;
+            border-radius: 50%;
+            flex-shrink: 0;
+        }
+
+        .product-stock-status.status-in-stock {
+            color: #15803d;
+        }
+        .product-stock-status.status-in-stock .product-stock-dot {
+            background: #16a34a;
+        }
+
+        .product-stock-status.status-low-stock {
+            color: #b45309;
+        }
+        .product-stock-status.status-low-stock .product-stock-dot {
+            background: #d97706;
+        }
+
+        .product-stock-status.status-sold-out {
+            color: #b91c1c;
+        }
+        .product-stock-status.status-sold-out .product-stock-dot {
+            background: #dc2626;
+        }
+
+        .size-btn.is-sold-out {
+            position: relative;
+            color: #9e9793 !important;
+            background: #f5f2ef !important;
+            border-color: #dfd8d3 !important;
+            text-decoration: line-through;
+            opacity: 0.75;
+        }
+
+        .size-btn.is-sold-out.active {
+            border-color: #800020 !important;
+            color: #800020 !important;
+            background: #fdf6f7 !important;
+        }
+
+        .swatch-btn .swatch-hex-dot {
+            display: block;
+            width: 100%;
+            height: 100%;
+            border-radius: 50%;
+        }
+
+        .swatch-btn.is-sold-out {
+            opacity: 0.45;
+            position: relative;
+        }
+
+        .btn-add-to-cart:disabled,
+        .btn-buy-now:disabled {
+            background: #d6d1cd !important;
+            border-color: #d6d1cd !important;
+            color: #6b6460 !important;
+            cursor: not-allowed !important;
+            opacity: 0.85;
+            transform: none !important;
+            box-shadow: none !important;
+        }
+
+        .product-metafields-list {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 0;
+            margin: 0 0 1.6rem;
+            border-top: 1px solid rgba(26, 24, 24, 0.1);
+        }
+
+        .product-metafield-row {
+            display: grid;
+            grid-template-columns: minmax(140px, 220px) 1fr;
+            gap: 1.2rem;
+            padding: 1.1rem 0;
+            border-bottom: 1px solid rgba(26, 24, 24, 0.08);
+            font-size: 1.45rem;
+            line-height: 1.6;
+        }
+
+        .product-metafield-row dt {
+            font-weight: 600;
+            color: var(--primary-color, #1a1818);
+            margin: 0;
+        }
+
+        .product-metafield-row dd {
+            color: var(--foreground-sub-color, #555);
+            margin: 0;
+        }
+
+        @media (max-width: 575px) {
+            .product-metafield-row {
+                grid-template-columns: 1fr;
+                gap: 0.3rem;
+            }
+        }
+
+        .product-not-found-state {
+            text-align: center;
+            padding: 7rem 2rem;
+            max-width: 52rem;
+            margin: 0 auto;
+        }
+
+        .product-not-found-state h2 {
+            font-family: var(--font-heading);
+            font-size: 2.8rem;
+            color: var(--primary-color);
+            margin-bottom: 1.2rem;
+        }
+
+        .product-not-found-state p {
+            font-size: 1.5rem;
+            color: var(--foreground-sub-color);
+            margin-bottom: 2.4rem;
+        }
+
+        .product__recently-viewed {
+            /* margin-top: 5rem;
+            padding-top: 4rem; */
+            border-top: 1px solid rgba(26, 24, 24, 0.08);
+        }
     </style>
 </head>
 
@@ -1441,6 +1601,8 @@
                                 <div class="product-price-box" id="dyn-product-price">—</div>
                             </div>
 
+                            <div class="product-stock-status" id="dyn-stock-status" aria-live="polite"></div>
+
                             <p class="product-tax-note">Tax included. Shipping calculated at checkout.</p>
                         </div>
 
@@ -1500,16 +1662,6 @@
                             <button class="btn-buy-now" onclick="buyProductNow(event)" type="button">
                                 Buy it now
                             </button>
-                            <div class="fit-finder-box">
-                                <a href="javascript:void(0)" class="fit-finder-link" onclick="openSizeGuide()">
-                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                        stroke-width="2">
-                                        <path stroke-linecap="round" stroke-linejoin="round"
-                                            d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" />
-                                    </svg>
-                                    Enter Custom Measurements
-                                </a>
-                            </div>
                         </div>
 
                         <!-- Trust Badges -->
@@ -1613,6 +1765,12 @@
                     <h3 class="product__related-title">
                         You may also like</h3>
                     <div class="product-grid" id="related-products-grid" data-limit="4"></div>
+                </div>
+
+                <!-- Recently Viewed Section -->
+                <div class="product__related product__recently-viewed" id="recently-viewed-section" style="display:none;">
+                    <h3 class="product__related-title">Recently viewed</h3>
+                    <div class="product-grid" id="recently-viewed-grid"></div>
                 </div>
             </div>
         </section>

@@ -133,23 +133,65 @@ class PaymentService {
             throw updateErr;
         }
 
-        // 6. Safe Inventory Reduction
+        // 6. Safe Variant & Product Inventory Reduction
         if (order.order_items && Array.isArray(order.order_items)) {
             for (const item of order.order_items) {
-                if (!item.product_handle) continue;
+                if (!item.product_handle && !item.product_id) continue;
+                if (item.made_to_measure) continue; // Bespoke orders do not consume ready-made stock
+                const qty = Math.max(1, parseInt(item.quantity, 10) || 1);
                 try {
-                    const { data: prod } = await supabaseAdmin
-                        .from('products')
-                        .select('inventory_quantity')
-                        .eq('handle', item.product_handle)
-                        .maybeSingle();
+                    const prodQuery = item.product_id
+                        ? supabaseAdmin.from('products').select('id, handle, inventory_quantity, in_stock').eq('id', item.product_id).maybeSingle()
+                        : supabaseAdmin.from('products').select('id, handle, inventory_quantity, in_stock').eq('handle', item.product_handle).maybeSingle();
+                    const { data: prod } = await prodQuery;
+                    if (!prod) continue;
 
-                    if (prod && prod.inventory_quantity !== null && prod.inventory_quantity !== undefined) {
-                        const newQty = Math.max(0, prod.inventory_quantity - (item.quantity || 1));
+                    // Try variant-level inventory decrement first
+                    const { data: variants } = await supabaseAdmin
+                        .from('product_variants')
+                        .select('id, title, option1, option2, stock')
+                        .eq('product_id', prod.id);
+
+                    if (Array.isArray(variants) && variants.length > 0) {
+                        const sizeLower = String(item.variant_size || '').trim().toLowerCase();
+                        const colorLower = String(item.variant_color || '').trim().toLowerCase();
+                        const matched = variants.find(v => {
+                            const parts = String(v.title || '').toLowerCase().split(/\s*\/\s*/).map(s => s.trim()).filter(Boolean);
+                            const tokens = new Set([String(v.option1 || '').toLowerCase(), String(v.option2 || '').toLowerCase(), ...parts].filter(Boolean));
+                            const sizeOk = !sizeLower || tokens.has(sizeLower);
+                            const colorOk = !colorLower || tokens.has(colorLower);
+                            return sizeOk && colorOk;
+                        });
+
+                        if (matched) {
+                            const newVarStock = Math.max(0, (parseInt(matched.stock, 10) || 0) - qty);
+                            await supabaseAdmin
+                                .from('product_variants')
+                                .update({ stock: newVarStock, updated_at: new Date().toISOString() })
+                                .eq('id', matched.id);
+
+                            // Sync total product inventory_quantity & in_stock from updated variants
+                            const totalRemaining = variants.reduce((sum, v) => {
+                                return sum + (v.id === matched.id ? newVarStock : Math.max(0, parseInt(v.stock, 10) || 0));
+                            }, 0);
+                            await supabaseAdmin
+                                .from('products')
+                                .update({ inventory_quantity: totalRemaining, in_stock: totalRemaining > 0 })
+                                .eq('id', prod.id);
+                            continue;
+                        }
+                    }
+
+                    // Fallback: product-level inventory decrement
+                    if (prod.inventory_quantity !== null && prod.inventory_quantity !== undefined) {
+                        const prevQty = parseInt(prod.inventory_quantity, 10) || 0;
+                        const newQty = Math.max(0, prevQty - qty);
+                        const prodUpdate = { inventory_quantity: newQty };
+                        if (prevQty > 0 && newQty === 0) prodUpdate.in_stock = false;
                         await supabaseAdmin
                             .from('products')
-                            .update({ inventory_quantity: newQty })
-                            .eq('handle', item.product_handle);
+                            .update(prodUpdate)
+                            .eq('id', prod.id);
                     }
                 } catch (invErr) {
                     console.warn(`[PaymentService] Inventory adjustment note for ${item.product_handle}:`, invErr.message);

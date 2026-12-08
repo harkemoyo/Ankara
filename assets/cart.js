@@ -23,24 +23,43 @@ function saveCart(cart) {
   setTimeout(() => updateCartUI(), 10);
 }
 
-// Add item to cart
+// Add item to cart (Shopify-style: separate line item per handle + size + colour + Made-to-Measure + variantId)
 function addToCart(product) {
-  // product: { id, title, price, image, qty, size }
   const cart = getCart();
-  const existingIndex = cart.findIndex(item => item.id === product.id && item.size === product.size);
+  const normSize = String(product.size || 'M').trim();
+  const normColor = String(product.color || '').trim();
+  const normMtm = Boolean(product.madeToMeasure);
+  const normVariantId = product.variantId ? String(product.variantId) : '';
+  const maxStock = (product.maxStock !== undefined && product.maxStock !== null && Number.isFinite(Number(product.maxStock)) && Number(product.maxStock) > 0)
+    ? parseInt(product.maxStock, 10)
+    : null;
+  const addQty = Math.max(1, parseInt(product.qty || 1, 10) || 1);
+
+  const existingIndex = cart.findIndex(item =>
+    item.id === product.id &&
+    String(item.size || 'M').trim() === normSize &&
+    String(item.color || '').trim() === normColor &&
+    Boolean(item.madeToMeasure) === normMtm &&
+    String(item.variantId || '') === normVariantId
+  );
 
   if (existingIndex > -1) {
-    cart[existingIndex].qty += parseInt(product.qty || 1);
+    const nextQty = (parseInt(cart[existingIndex].qty, 10) || 1) + addQty;
+    const cap = maxStock || cart[existingIndex].maxStock || null;
+    cart[existingIndex].qty = cap && !normMtm ? Math.min(nextQty, cap) : nextQty;
+    if (cap) cart[existingIndex].maxStock = cap;
   } else {
     cart.push({
       id: product.id,
       title: product.title,
       price: parseFloat(product.price),
       image: product.image,
-      qty: parseInt(product.qty || 1),
-      size: product.size || 'M',
-      color: product.color || '',
-      madeToMeasure: product.madeToMeasure || false
+      qty: maxStock && !normMtm ? Math.min(addQty, maxStock) : addQty,
+      size: normSize,
+      color: normColor,
+      variantId: product.variantId || null,
+      maxStock: normMtm ? null : maxStock,
+      madeToMeasure: normMtm
     });
   }
 
@@ -78,13 +97,18 @@ function removeFromMinicart(index) {
   }
 }
 
-// Change minicart quantity
+// Change minicart quantity (respects variant/product stock cap when tracked)
 function changeMinicartQty(index, delta) {
   const cart = getCart();
   if (index > -1 && index < cart.length) {
-    cart[index].qty += delta;
-    if (cart[index].qty <= 0) {
+    const item = cart[index];
+    const nextQty = (parseInt(item.qty, 10) || 1) + delta;
+    if (nextQty <= 0) {
       cart.splice(index, 1);
+    } else if (delta > 0 && item.maxStock && !item.madeToMeasure && nextQty > item.maxStock) {
+      item.qty = item.maxStock;
+    } else {
+      item.qty = nextQty;
     }
     saveCart(cart);
   }
@@ -241,80 +265,8 @@ document.addEventListener('DOMContentLoaded', function () {
         document.body.classList.remove('offCanvas__minicart_active');
       }
     }
-
-    if ((e.target.closest('.product__card--btn') || e.target.closest('.clean-card-add')) && !e.target.closest('[onclick*="addProductToCart"]') && !e.target.closest('[onclick*="quickAddToCart"]')) {
-      e.preventDefault(); // Prevent navigating to cart.html
-
-      const btn = e.target.closest('a') || e.target.closest('button');
-      // Look for the closest product container
-      const card = btn.closest('.product__card');
-
-      if (card) {
-        // Extract details from the DOM
-        const titleEl = card.querySelector('.product__card--title a');
-        const priceEl = card.querySelector('.current__price');
-        const imgEl = card.querySelector('.product__card--thumbnail__img');
-
-        const title = titleEl ? titleEl.textContent.trim() : 'Unknown Product';
-        let priceStr = priceEl ? priceEl.textContent.trim() : '£0.00';
-        const price = parseFloat(priceStr.replace(/[^0-9.]/g, '')) || 0.00;
-        const image = imgEl ? imgEl.src : 'assets/img/product/product1.png';
-        const id = title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-
-        simulateAdding(btn, () => {
-          addToCart({
-            id: id,
-            title: title,
-            price: price,
-            image: image,
-            qty: 1,
-            size: 'M' // Default size for demo
-          });
-        });
-      }
-    }
   });
 });
-
-// Handle 'Add to Cart' explicitly for product.html page
-window.addProductToCart = function (e) {
-  if (e) {
-    e.preventDefault();
-    e.stopPropagation();
-  }
-
-  const btn = document.querySelector('[onclick*="addProductToCart"]');
-  const titleEl = document.getElementById('dyn-product-title');
-  const priceEl = document.getElementById('dyn-product-price');
-  const imgEl = document.getElementById('dyn-product-image');
-
-  // Get currently selected size if available
-  let selectedSize = 'M';
-  const sizeInput = document.querySelector('input[name="variant_size"]:checked');
-  if (sizeInput) selectedSize = sizeInput.value;
-
-  // Get quantity if available
-  let qty = 1;
-  const qtyInput = document.querySelector('.quantity__number');
-  if (qtyInput) qty = parseInt(qtyInput.value) || 1;
-
-  const title = titleEl ? titleEl.textContent.trim() : 'Unknown Product';
-  let priceStr = priceEl ? priceEl.textContent.trim() : '£0.00';
-  const price = parseFloat(priceStr.replace(/[^0-9.]/g, '')) || 0.00;
-  const image = (imgEl && imgEl.src && imgEl.src !== window.location.href) ? imgEl.src : 'assets/img/product/product1.png';
-  const id = title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-
-  simulateAdding(btn, () => {
-    addToCart({
-      id: id,
-      title: title,
-      price: price,
-      image: image,
-      qty: qty,
-      size: selectedSize
-    });
-  });
-};
 
 // Explicitly attach functions to window object
 window.getCart = getCart;

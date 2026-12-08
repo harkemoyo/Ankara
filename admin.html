@@ -833,6 +833,9 @@
       <a data-section="homepage" href="#" onclick="showSection('homepage',this)">
         <span class="icon">🧩</span> Homepage
       </a>
+      <a data-section="metafields" href="#" onclick="showSection('metafields',this)">
+        <span class="icon">🏷️</span> Custom Data
+      </a>
       <a href="/" style="margin-top:auto;" target="_blank">
         <span class="icon">🌐</span> View Store
       </a>
@@ -1108,22 +1111,42 @@
               <label>Sizes (comma-separated)</label>
               <input id="p-sizes" placeholder="S, M, L, XL, 2XL" type="text" />
             </div>
-            <!-- Colors Visual Builder -->
+            <!-- Colors Visual Builder (Shopify-style Fabric Swatch + Gallery Photo) -->
             <div style="margin-bottom:16px;">
-              <label style="display:block;margin-bottom:4px;font-weight:600;font-size:1.3rem;">Colours</label>
-              <span class="helper-text" style="display:block;margin-bottom:8px;">Each colour links to one of your
-                uploaded images above</span>
+              <label style="display:block;margin-bottom:4px;font-weight:600;font-size:1.3rem;">Colours &amp; Fabric Swatches</label>
+              <span class="helper-text" style="display:block;margin-bottom:8px;">Upload a close-up fabric print swatch (falls back to the colour dot if blank), and link the gallery photo shown when customers pick this colour.</span>
               <div id="p-colors-list" style="display:flex;flex-direction:column;gap:10px;margin-bottom:8px;"></div>
               <button class="btn btn-sm btn-ghost" onclick="addColorRow()" type="button" style="font-size:1.2rem;">+ Add
                 Colour</button>
             </div>
-            <!-- Variant Stock Visual Builder -->
+            <!-- Variant Stock Visual Builder (Size x Colour Stock Matrix) -->
             <div>
-              <label style="display:block;margin-bottom:8px;font-weight:600;font-size:1.3rem;">Variant Stock <span
-                  class="helper-text">(optional)</span></label>
+              <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+                <div>
+                  <label style="display:block;font-weight:600;font-size:1.3rem;margin:0;">Variant Stock Matrix <span
+                      class="helper-text">(Size &times; Colour stock — shares product price)</span></label>
+                </div>
+                <button class="btn btn-sm btn-primary" onclick="generateVariantMatrix()" type="button" style="font-size:1.2rem;">Auto-generate Size &times; Colour Matrix</button>
+              </div>
+              <div style="display:grid;grid-template-columns:1.1fr 1.3fr 1.4fr 90px 32px;gap:6px;padding:0 8px 6px;font-size:1.15rem;font-weight:600;color:var(--muted);">
+                <span>Size</span><span>Colour</span><span>SKU (optional)</span><span>Stock</span><span></span>
+              </div>
               <div id="p-variants-list" style="display:flex;flex-direction:column;gap:8px;margin-bottom:8px;"></div>
               <button class="btn btn-sm btn-ghost" onclick="addVariantRow()" type="button" style="font-size:1.2rem;">+
-                Add Variant</button>
+                Add Variant Row</button>
+            </div>
+          </div>
+          <!-- Metafields (Shopify Custom Data) -->
+          <div style="background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:24px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+              <div>
+                <label style="display:block;font-size:1.4rem;font-weight:700;text-transform:none;color:var(--text);margin:0;">Metafields</label>
+                <span class="helper-text">Structured product details displayed cleanly in the Details tab. Empty fields stay hidden.</span>
+              </div>
+              <button type="button" class="btn btn-sm btn-ghost" onclick="showSection('metafields', document.querySelector('.sidebar-nav a[data-section=metafields]'))" style="font-size:1.2rem;">Manage definitions &rarr;</button>
+            </div>
+            <div id="p-metafields-list" style="display:flex;flex-direction:column;gap:14px;">
+              <p style="font-size:1.3rem;color:var(--muted);margin:0;">Loading metafields...</p>
             </div>
           </div>
         </div>
@@ -1239,6 +1262,60 @@
       </div>
     </section>
 
+
+    <!-- Custom Data / Metafield Definitions (Shopify-style) -->
+    <section class="admin-section" id="section-metafields">
+      <div class="page-header">
+        <div>
+          <h1>Custom Data (Product Metafields)</h1>
+          <p style="color:var(--muted);font-size:1.35rem;margin:4px 0 0;">Define structured product fields once — they automatically appear inside every product editor and on the storefront Details tab when filled in.</p>
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 360px;gap:24px;align-items:start;">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Field Name</th>
+                <th>Namespace &amp; Key</th>
+                <th>Type</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="metafield-defs-tbody">
+              <tr><td colspan="4" style="text-align:center;padding:32px;color:var(--muted);">Loading definitions...</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div style="background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:24px;">
+          <h3 style="margin:0 0 14px;font-size:1.6rem;">Add Metafield Definition</h3>
+          <div class="form-group" style="margin-bottom:12px;">
+            <label>Name</label>
+            <input id="mf-def-name" type="text" placeholder="e.g. Care Instructions, Fabric Origin" oninput="autoFillMetafieldKey()" />
+          </div>
+          <div class="form-group" style="margin-bottom:12px;">
+            <label>Key <span class="helper-text">(custom.your_key)</span></label>
+            <input id="mf-def-key" type="text" placeholder="care_instructions" />
+          </div>
+          <div class="form-group" style="margin-bottom:12px;">
+            <label>Field Type</label>
+            <select id="mf-def-type">
+              <option value="single_line_text_field">Single-line text</option>
+              <option value="multi_line_text_field">Multi-line text</option>
+              <option value="number_integer">Number</option>
+              <option value="boolean">True / False</option>
+              <option value="url">URL / Link</option>
+              <option value="list.single_line_text_field">Comma-separated list</option>
+            </select>
+          </div>
+          <div class="form-group" style="margin-bottom:16px;">
+            <label>Helper Description (optional)</label>
+            <input id="mf-def-desc" type="text" placeholder="Shown under the input in the product editor" />
+          </div>
+          <button type="button" class="btn btn-primary" style="width:100%;" onclick="saveMetafieldDefinition()">+ Add Definition</button>
+        </div>
+      </div>
+    </section>
 
     <!-- Collections -->
     <section class="admin-section" id="section-collections">
@@ -2818,6 +2895,7 @@
       if (name === 'size-charts') loadSizeCharts();
       if (name === 'customer-measurements') loadCustomerMeasurements();
       if (name === 'homepage') loadHomepageSections();
+      if (name === 'metafields') loadMetafieldDefinitionsAdmin();
     };
 
     // ── DASHBOARD ──
@@ -3048,25 +3126,102 @@
       input.value = '';
     };
 
-    // ═══════════════ COLOR ROWS ═══════════════
-    window.addColorRow = function (label, hex, image) {
+    // ═══════════════ COLOR & FABRIC SWATCH ROWS ═══════════════
+    async function getAdminAuthToken() {
+      const { data } = await supabase.auth.getSession();
+      return data?.session?.access_token || '';
+    }
+
+    window.uploadColorSwatch = async function (fileInput) {
+      const file = fileInput?.files?.[0];
+      if (!file) return;
+      const row = fileInput.closest('.color-builder-row');
+      if (!row) return;
+      const statusEl = row.querySelector('.swatch-upload-status');
+      const hiddenEl = row.querySelector('.color-swatch-image');
+      const circleEl = row.querySelector('.swatch-circle-preview');
+      const clearBtn = row.querySelector('.swatch-clear-btn');
+      if (statusEl) statusEl.textContent = 'Uploading...';
+      try {
+        const token = await getAdminAuthToken();
+        const fd = new FormData();
+        fd.append('file', file);
+        const res = await fetch('/api/upload/swatch', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          body: fd
+        });
+        const data = await res.json();
+        if (!res.ok || !data.url) throw new Error(data.error || 'Upload failed');
+        if (hiddenEl) hiddenEl.value = data.url;
+        if (circleEl) {
+          circleEl.style.backgroundImage = `url('${data.url}')`;
+          circleEl.style.backgroundSize = 'cover';
+          circleEl.style.backgroundPosition = 'center';
+        }
+        if (clearBtn) clearBtn.style.display = 'inline-block';
+        if (statusEl) statusEl.textContent = 'Swatch uploaded';
+        setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 2500);
+      } catch (err) {
+        if (statusEl) statusEl.textContent = '';
+        toast(err.message || 'Swatch upload failed', 'error');
+      } finally {
+        fileInput.value = '';
+      }
+    };
+
+    window.clearColorSwatch = function (btn) {
+      const row = btn.closest('.color-builder-row');
+      if (!row) return;
+      const hiddenEl = row.querySelector('.color-swatch-image');
+      const hexEl = row.querySelector('.color-hex');
+      const circleEl = row.querySelector('.swatch-circle-preview');
+      if (hiddenEl) hiddenEl.value = '';
+      if (circleEl) {
+        circleEl.style.backgroundImage = 'none';
+        circleEl.style.backgroundColor = (hexEl && hexEl.value) || '#800020';
+      }
+      btn.style.display = 'none';
+    };
+
+    window.addColorRow = function (label, hex, image, swatchImage) {
       const list = document.getElementById('p-colors-list');
       const images = getImageList();
       const row = document.createElement('div');
-      row.style.cssText = 'display:flex;gap:8px;align-items:center;padding:10px;background:#f9f9f9;border:1px solid var(--border);border-radius:8px;';
+      row.className = 'color-builder-row';
+      row.style.cssText = 'display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px;background:#f9f9f9;border:1px solid var(--border);border-radius:8px;';
+      const safeHex = hex || '#800020';
+      const safeSwatch = swatchImage || '';
       const options = images.map(url => {
-        const shortName = url.split('/').pop().substring(0, 25);
+        const shortName = url.split('/').pop().substring(0, 28);
         const selected = url === image ? 'selected' : '';
         return `<option value="${url}" ${selected}>${shortName}</option>`;
       }).join('');
+      const swatchBg = safeSwatch
+        ? `background:url('${safeSwatch}') center/cover no-repeat;`
+        : `background:${safeHex};`;
       row.innerHTML = `
-    <img class="color-preview-img" src="${image || ''}" style="width:48px;height:48px;object-fit:cover;border-radius:6px;border:1px solid var(--border);background:#eee;${image ? '' : 'display:none;'}"/>
-    <input type="text" placeholder="Colour name" value="${label || ''}" class="color-label" style="flex:1;min-width:90px;padding:8px 10px;font-size:1.3rem;border:1px solid var(--border);border-radius:6px;"/>
-    <input type="color" value="${hex || '#000000'}" class="color-hex" title="Pick colour" style="width:38px;height:38px;padding:2px;border:1px solid var(--border);border-radius:6px;cursor:pointer;"/>
-    <select class="color-image" onchange="this.parentElement.querySelector('.color-preview-img').src=this.value;this.parentElement.querySelector('.color-preview-img').style.display=this.value?'block':'none';" style="flex:2;min-width:120px;padding:8px;font-size:1.2rem;border:1px solid var(--border);border-radius:6px;">
-      <option value="">— Pick image —</option>
-      ${options}
-    </select>
+    <div style="display:flex;align-items:center;gap:8px;">
+      <div class="swatch-circle-preview" title="Fabric swatch preview" style="width:42px;height:42px;border-radius:50%;border:2px solid #ccc;flex-shrink:0;${swatchBg}"></div>
+      <div style="display:flex;flex-direction:column;gap:3px;">
+        <label style="display:inline-block;padding:4px 8px;background:#fff;border:1px solid var(--border);border-radius:5px;font-size:1.15rem;font-weight:600;cursor:pointer;margin:0;text-transform:none;">
+          Upload swatch
+          <input type="file" accept="image/*" style="display:none;" onchange="uploadColorSwatch(this)" />
+        </label>
+        <button type="button" class="swatch-clear-btn" onclick="clearColorSwatch(this)" style="background:none;border:none;color:#c0392b;font-size:1.1rem;cursor:pointer;padding:0;text-align:left;display:${safeSwatch ? 'inline-block' : 'none'};">Remove swatch</button>
+        <span class="swatch-upload-status" style="font-size:1.05rem;color:var(--accent);"></span>
+      </div>
+      <input type="hidden" class="color-swatch-image" value="${safeSwatch}" />
+    </div>
+    <input type="text" placeholder="Colour / Print name" value="${label || ''}" class="color-label" style="flex:1;min-width:120px;padding:8px 10px;font-size:1.3rem;border:1px solid var(--border);border-radius:6px;"/>
+    <input type="color" value="${safeHex}" class="color-hex" title="Fallback hex colour" oninput="const r=this.closest('.color-builder-row');if(!r.querySelector('.color-swatch-image').value){r.querySelector('.swatch-circle-preview').style.background=this.value;}" style="width:38px;height:38px;padding:2px;border:1px solid var(--border);border-radius:6px;cursor:pointer;"/>
+    <div style="display:flex;align-items:center;gap:6px;flex:1.6;min-width:170px;">
+      <img class="color-preview-img" src="${image || ''}" style="width:38px;height:38px;object-fit:cover;border-radius:6px;border:1px solid var(--border);background:#eee;${image ? '' : 'display:none;'}"/>
+      <select class="color-image" onchange="const img=this.parentElement.querySelector('.color-preview-img');img.src=this.value;img.style.display=this.value?'block':'none';" style="flex:1;padding:8px;font-size:1.2rem;border:1px solid var(--border);border-radius:6px;">
+        <option value="">— Linked gallery photo —</option>
+        ${options}
+      </select>
+    </div>
     <button type="button" onclick="this.parentElement.remove()" style="width:28px;height:28px;border-radius:50%;background:#e74c3c;color:#fff;border:none;font-size:14px;cursor:pointer;flex-shrink:0;">×</button>
   `;
       list.appendChild(row);
@@ -3076,51 +3231,248 @@
       const selects = document.querySelectorAll('#p-colors-list .color-image');
       selects.forEach(sel => {
         const current = sel.value;
-        sel.innerHTML = '<option value="">— Pick image —</option>' + images.map(url => {
-          const shortName = url.split('/').pop().substring(0, 25);
+        sel.innerHTML = '<option value="">— Linked gallery photo —</option>' + images.map(url => {
+          const shortName = url.split('/').pop().substring(0, 28);
           const selected = url === current ? 'selected' : '';
           return `<option value="${url}" ${selected}>${shortName}</option>`;
         }).join('');
       });
     }
     function getColorsFromRows() {
-      const rows = document.querySelectorAll('#p-colors-list > div');
+      const rows = document.querySelectorAll('#p-colors-list > .color-builder-row');
       const colors = [];
       rows.forEach(row => {
         const label = row.querySelector('.color-label').value.trim();
         const hex = row.querySelector('.color-hex').value;
         const image = row.querySelector('.color-image').value.trim();
-        if (label) colors.push({ label, hex, image });
+        const swatch_image = (row.querySelector('.color-swatch-image')?.value || '').trim();
+        if (label) colors.push({ label, hex, swatch_image, image });
       });
       return colors;
     }
 
-    // ═══════════════ VARIANT ROWS ═══════════════
-    window.addVariantRow = function (title, sku, price, stock) {
+    // ═══════════════ VARIANT STOCK MATRIX (SIZE × COLOUR) ═══════════════
+    window.addVariantRow = function (size, color, sku, stock) {
       const list = document.getElementById('p-variants-list');
       const row = document.createElement('div');
-      row.style.cssText = 'display:grid;grid-template-columns:2fr 1.5fr 1fr 1fr auto;gap:6px;align-items:center;padding:8px;background:#f9f9f9;border:1px solid var(--border);border-radius:6px;';
+      row.className = 'variant-matrix-row';
+      row.style.cssText = 'display:grid;grid-template-columns:1.1fr 1.3fr 1.4fr 90px 32px;gap:6px;align-items:center;padding:8px;background:#f9f9f9;border:1px solid var(--border);border-radius:6px;';
       row.innerHTML = `
-    <input type="text" placeholder="Title (e.g. M / Black)" value="${title || ''}" class="var-title" style="padding:6px 8px;font-size:1.3rem;border:1px solid var(--border);border-radius:4px;"/>
-    <input type="text" placeholder="SKU" value="${sku || ''}" class="var-sku" style="padding:6px 8px;font-size:1.3rem;border:1px solid var(--border);border-radius:4px;"/>
-    <input type="number" placeholder="Price" value="${price || ''}" class="var-price" style="padding:6px 8px;font-size:1.3rem;border:1px solid var(--border);border-radius:4px;" min="0"/>
-    <input type="number" placeholder="Stock" value="${stock || ''}" class="var-stock" style="padding:6px 8px;font-size:1.3rem;border:1px solid var(--border);border-radius:4px;" min="0"/>
+    <input type="text" placeholder="Size (e.g. M)" value="${size || ''}" class="var-size" style="padding:6px 8px;font-size:1.3rem;border:1px solid var(--border);border-radius:4px;"/>
+    <input type="text" placeholder="Colour (optional)" value="${color || ''}" class="var-color" style="padding:6px 8px;font-size:1.3rem;border:1px solid var(--border);border-radius:4px;"/>
+    <input type="text" placeholder="Auto SKU" value="${sku || ''}" class="var-sku" style="padding:6px 8px;font-size:1.3rem;border:1px solid var(--border);border-radius:4px;"/>
+    <input type="number" placeholder="0" value="${stock !== undefined && stock !== null ? stock : 0}" class="var-stock" style="padding:6px 8px;font-size:1.3rem;border:1px solid var(--border);border-radius:4px;" min="0"/>
     <button type="button" onclick="this.parentElement.remove()" style="width:28px;height:28px;border-radius:50%;background:#e74c3c;color:#fff;border:none;font-size:14px;cursor:pointer;">×</button>
   `;
       list.appendChild(row);
     };
+
+    window.generateVariantMatrix = function () {
+      const sizes = document.getElementById('p-sizes').value.split(',').map(s => s.trim()).filter(Boolean);
+      const colors = getColorsFromRows().map(c => c.label).filter(Boolean);
+      if (sizes.length === 0 && colors.length === 0) {
+        toast('Add at least one Size or Colour first', 'error');
+        return;
+      }
+
+      // Preserve existing stock & SKU values when regenerating
+      const existing = new Map();
+      getVariantsFromRows().forEach(v => {
+        existing.set(`${v.size.toLowerCase()}|${v.color.toLowerCase()}`, v);
+      });
+
+      const list = document.getElementById('p-variants-list');
+      list.innerHTML = '';
+
+      const sizeList = sizes.length > 0 ? sizes : [''];
+      const colorList = colors.length > 0 ? colors : [''];
+      const baseSku = (document.getElementById('p-sku').value.trim() || document.getElementById('p-handle').value.trim() || 'MHW').toUpperCase().replace(/[^A-Z0-9-]/g, '');
+
+      colorList.forEach(col => {
+        sizeList.forEach(sz => {
+          const prev = existing.get(`${sz.toLowerCase()}|${col.toLowerCase()}`);
+          const defaultSku = [baseSku, col.slice(0, 3).toUpperCase().replace(/[^A-Z0-9]/g, ''), sz.toUpperCase().replace(/[^A-Z0-9]/g, '')].filter(Boolean).join('-');
+          addVariantRow(sz, col, prev ? prev.sku : defaultSku, prev ? prev.stock : 5);
+        });
+      });
+      toast(`Generated ${sizeList.length * colorList.length} variant stock rows`);
+    };
+
     function getVariantsFromRows() {
-      const rows = document.querySelectorAll('#p-variants-list > div');
+      const rows = document.querySelectorAll('#p-variants-list > .variant-matrix-row');
       const variants = [];
       rows.forEach(row => {
-        const title = row.querySelector('.var-title').value.trim();
-        const sku = row.querySelector('.var-sku').value.trim();
-        const price = row.querySelector('.var-price').value;
-        const stock = row.querySelector('.var-stock').value;
-        if (title || sku) variants.push({ title: title || 'Default', sku, price: parseFloat(price) || 0, stock: parseInt(stock) || 0 });
+        const size = (row.querySelector('.var-size')?.value || '').trim();
+        const color = (row.querySelector('.var-color')?.value || '').trim();
+        const sku = (row.querySelector('.var-sku')?.value || '').trim();
+        const stock = Math.max(0, parseInt(row.querySelector('.var-stock')?.value, 10) || 0);
+        const title = [size, color].filter(Boolean).join(' / ');
+        if (title || sku) {
+          variants.push({ size, color, title: title || 'Default', sku, stock });
+        }
       });
       return variants;
     }
+
+    // ═══════════════ SHOPIFY-STYLE METAFIELDS (CUSTOM DATA) ═══════════════
+    let cachedMetafieldDefs = [];
+
+    async function fetchMetafieldDefinitions() {
+      try {
+        const res = await fetch('/api/metafield-definitions');
+        if (res.ok) {
+          const data = await res.json();
+          cachedMetafieldDefs = Array.isArray(data.definitions) ? data.definitions : [];
+        }
+      } catch (e) {
+        console.error('Failed to fetch metafield definitions:', e);
+      }
+      return cachedMetafieldDefs;
+    }
+
+    async function renderProductMetafieldsEditor(productId) {
+      const container = document.getElementById('p-metafields-list');
+      if (!container) return;
+      container.innerHTML = '<p style="font-size:1.3rem;color:var(--muted);margin:0;">Loading metafields...</p>';
+
+      const defs = await fetchMetafieldDefinitions();
+      let existingValues = {};
+      if (productId) {
+        try {
+          const res = await fetch(`/api/products/${productId}/metafields`);
+          if (res.ok) {
+            const data = await res.json();
+            (data.metafields || []).forEach(mf => {
+              existingValues[`${mf.namespace || 'custom'}.${mf.key}`] = mf.value;
+            });
+          }
+        } catch (_) {}
+      }
+
+      if (!defs.length) {
+        container.innerHTML = '<p style="font-size:1.3rem;color:var(--muted);margin:0;">No metafields defined yet. Click <strong>Manage definitions</strong> to add fields.</p>';
+        return;
+      }
+
+      container.innerHTML = defs.map(def => {
+        const fullKey = `${def.namespace || 'custom'}.${def.key}`;
+        const val = existingValues[fullKey] != null ? String(existingValues[fullKey]) : '';
+        const safeVal = val.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+        let inputHtml = '';
+        if (def.value_type === 'multi_line_text_field') {
+          inputHtml = `<textarea class="p-metafield-input" data-namespace="${def.namespace || 'custom'}" data-key="${def.key}" data-type="${def.value_type}" rows="3" placeholder="${def.description || ''}" style="font-size:1.35rem;">${val.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</textarea>`;
+        } else if (def.value_type === 'boolean') {
+          inputHtml = `<select class="p-metafield-input" data-namespace="${def.namespace || 'custom'}" data-key="${def.key}" data-type="${def.value_type}">
+            <option value="">— Not set —</option>
+            <option value="true" ${val === 'true' ? 'selected' : ''}>Yes</option>
+            <option value="false" ${val === 'false' ? 'selected' : ''}>No</option>
+          </select>`;
+        } else if (def.value_type === 'number_integer') {
+          inputHtml = `<input type="number" class="p-metafield-input" data-namespace="${def.namespace || 'custom'}" data-key="${def.key}" data-type="${def.value_type}" value="${safeVal}" placeholder="${def.description || ''}" />`;
+        } else {
+          inputHtml = `<input type="${def.value_type === 'url' ? 'url' : 'text'}" class="p-metafield-input" data-namespace="${def.namespace || 'custom'}" data-key="${def.key}" data-type="${def.value_type}" value="${safeVal}" placeholder="${def.description || ''}" />`;
+        }
+        return `
+          <div class="form-group" style="margin:0;">
+            <label style="display:flex;align-items:center;justify-content:space-between;">
+              <span>${def.name}</span>
+              <code style="font-size:1.1rem;font-weight:400;color:var(--muted);background:#f4f4f4;padding:2px 6px;border-radius:4px;">${fullKey}</code>
+            </label>
+            ${inputHtml}
+            ${def.description ? `<span class="helper-text">${def.description}</span>` : ''}
+          </div>`;
+      }).join('');
+    }
+
+    function getMetafieldsFromEditor() {
+      const inputs = document.querySelectorAll('#p-metafields-list .p-metafield-input');
+      const entries = [];
+      inputs.forEach(el => {
+        entries.push({
+          namespace: el.dataset.namespace || 'custom',
+          key: el.dataset.key,
+          value_type: el.dataset.type || 'single_line_text_field',
+          value: el.value.trim()
+        });
+      });
+      return entries;
+    }
+
+    window.autoFillMetafieldKey = function () {
+      const nameEl = document.getElementById('mf-def-name');
+      const keyEl = document.getElementById('mf-def-key');
+      if (!nameEl || !keyEl || keyEl.dataset.manual === '1') return;
+      keyEl.value = nameEl.value.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+    };
+
+    window.loadMetafieldDefinitionsAdmin = async function () {
+      const tbody = document.getElementById('metafield-defs-tbody');
+      if (!tbody) return;
+      tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;padding:32px;color:var(--muted);">Loading...</td></tr>';
+      const defs = await fetchMetafieldDefinitions();
+      if (!defs.length) {
+        tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;padding:32px;color:var(--muted);">No metafield definitions yet. Add one on the right.</td></tr>';
+        return;
+      }
+      const typeLabels = {
+        single_line_text_field: 'Single-line text',
+        multi_line_text_field: 'Multi-line text',
+        number_integer: 'Number',
+        boolean: 'True / False',
+        url: 'URL / Link',
+        'list.single_line_text_field': 'List'
+      };
+      tbody.innerHTML = defs.map(d => `
+        <tr>
+          <td><strong>${d.name}</strong>${d.description ? `<br><span style="color:var(--muted);font-size:1.2rem;">${d.description}</span>` : ''}</td>
+          <td><code style="background:#f5f5f5;padding:2px 8px;border-radius:4px;font-size:1.2rem;">${d.namespace || 'custom'}.${d.key}</code></td>
+          <td>${typeLabels[d.value_type] || d.value_type}</td>
+          <td>
+            <button type="button" class="btn btn-danger btn-sm" onclick="deleteMetafieldDefinition('${d.id || d.key}')">Delete</button>
+          </td>
+        </tr>`).join('');
+    };
+
+    window.saveMetafieldDefinition = async function () {
+      const name = document.getElementById('mf-def-name').value.trim();
+      const key = document.getElementById('mf-def-key').value.trim();
+      const value_type = document.getElementById('mf-def-type').value;
+      const description = document.getElementById('mf-def-desc').value.trim();
+      if (!name) { toast('Field name is required', 'error'); return; }
+      try {
+        const token = await getAdminAuthToken();
+        const res = await fetch('/api/admin/metafield-definitions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ name, key, value_type, description })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to add definition');
+        document.getElementById('mf-def-name').value = '';
+        document.getElementById('mf-def-key').value = '';
+        document.getElementById('mf-def-desc').value = '';
+        toast(`Added metafield "${name}"`);
+        loadMetafieldDefinitionsAdmin();
+      } catch (e) {
+        toast(e.message, 'error');
+      }
+    };
+
+    window.deleteMetafieldDefinition = async function (idOrKey) {
+      if (!confirm('Delete this metafield definition?')) return;
+      try {
+        const token = await getAdminAuthToken();
+        const res = await fetch(`/api/admin/metafield-definitions/${encodeURIComponent(idOrKey)}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (!res.ok) throw new Error('Failed to delete definition');
+        toast('Metafield definition removed');
+        loadMetafieldDefinitionsAdmin();
+      } catch (e) {
+        toast(e.message, 'error');
+      }
+    };
 
     // ═══════════════ MODEL MEASUREMENTS ═══════════════
     function getModelMeasurements() {
@@ -3170,6 +3522,7 @@
       document.getElementById('p-variants-list').innerHTML = '';
       setModelMeasurements(null);
       renderMediaPreview();
+      renderProductMetafieldsEditor(null);
       populateCollectionSelect();
       populateSizeChartSelect();
 
@@ -3374,20 +3727,32 @@
       // Show image thumbnails
       renderMediaPreview();
 
-      // Load colour rows
+      // Load colour rows (with fabric swatch image + fallback hex + linked gallery photo)
       const colorsList = document.getElementById('p-colors-list');
       colorsList.innerHTML = '';
-      (p.colors || []).forEach(c => addColorRow(c.label, c.hex, c.image));
+      (p.colors || []).forEach(c => addColorRow(c.label, c.hex, c.image, c.swatch_image));
 
-      // Load variant rows
+      // Load variant rows (Size × Colour stock matrix)
       const variantsList = document.getElementById('p-variants-list');
       variantsList.innerHTML = '';
-      supabase.from('product_variants').select('*').eq('product_id', p.id).then(({ data: vars }) => {
-        (vars || []).forEach(v => addVariantRow(v.title, v.sku, v.price, v.stock));
+      supabase.from('product_variants').select('*').eq('product_id', p.id).order('id', { ascending: true }).then(({ data: vars }) => {
+        (vars || []).forEach(v => {
+          let sz = v.option1 || '';
+          let col = v.option2 || '';
+          if (!sz && !col && v.title) {
+            const parts = String(v.title).split('/').map(s => s.trim());
+            sz = parts[0] || '';
+            col = parts[1] || '';
+          }
+          addVariantRow(sz, col, v.sku, v.stock);
+        });
         if (vars && vars.length > 0 && vars[0].sku) {
           document.getElementById('p-sku').value = vars[0].sku;
         }
       });
+
+      // Load Shopify-style Metafields for this product
+      renderProductMetafieldsEditor(p.id);
 
       // Sizing
       document.getElementById('p-fit-note').value = p.fit_note || '';
@@ -3707,18 +4072,56 @@
 
       if (error) { toast(error.message, 'error'); return; }
 
-      // Save variants from rows
+      // Save variants from Size × Colour stock matrix & sync total inventory on product
       const variantsArr = getVariantsFromRows();
-      if (variantsArr.length > 0 && savedProduct) {
-        const variantPayloads = variantsArr.map(v => ({
-          product_id: savedProduct.id,
-          title: v.title,
-          sku: v.sku || `${savedProduct.handle}-${Date.now()}`,
-          price: v.price || savedProduct.price,
-          stock: v.stock
-        }));
+      if (savedProduct) {
         await supabase.from('product_variants').delete().eq('product_id', savedProduct.id);
-        await supabase.from('product_variants').insert(variantPayloads);
+        if (variantsArr.length > 0) {
+          const colorImageMap = new Map(colorsVal.map(c => [c.label.toLowerCase(), c.image || '']));
+          const usedSkus = new Set();
+          const variantPayloads = variantsArr.map((v, idx) => {
+            let sku = v.sku || `${savedProduct.handle}-${idx + 1}-${Date.now().toString(36)}`;
+            if (usedSkus.has(sku.toLowerCase())) {
+              sku = `${sku}-${idx + 1}`;
+            }
+            usedSkus.add(sku.toLowerCase());
+            return {
+              product_id: savedProduct.id,
+              title: v.title,
+              option1: v.size || null,
+              option2: v.color || null,
+              sku,
+              price: savedProduct.price,
+              stock: v.stock,
+              image: (v.color && colorImageMap.get(v.color.toLowerCase())) || null
+            };
+          });
+          const { error: varErr } = await supabase.from('product_variants').insert(variantPayloads);
+          if (varErr) {
+            console.error('Variant save error:', varErr.message);
+            toast('Product saved, but variants had an error: ' + varErr.message, 'error');
+          } else {
+            const totalVarStock = variantPayloads.reduce((s, v) => s + (parseInt(v.stock, 10) || 0), 0);
+            await supabase.from('products')
+              .update({ inventory_quantity: totalVarStock, in_stock: totalVarStock > 0 })
+              .eq('id', savedProduct.id);
+          }
+        }
+
+        // Save Shopify-style product metafields
+        try {
+          const mfEntries = getMetafieldsFromEditor();
+          if (mfEntries.length > 0) {
+            const token = await getAdminAuthToken();
+            await fetch(`/api/admin/products/${savedProduct.id}/metafields`, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+              body: JSON.stringify({ metafields: mfEntries })
+            });
+          }
+        } catch (mfErr) {
+          console.error('Metafields save note:', mfErr);
+        }
       }
 
       const isFabric = editorSourceSection === 'fabrics' || payload.product_type === 'fabric';

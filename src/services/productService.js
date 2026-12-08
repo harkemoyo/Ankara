@@ -4,6 +4,45 @@ const path = require('path');
 
 const THEME_FILE = path.join(__dirname, '..', '..', 'data', 'theme-sections.json');
 
+const DEFAULT_METAFIELD_DEFINITIONS = [
+    {
+        id: 'def-custom-material',
+        owner_type: 'product',
+        namespace: 'custom',
+        key: 'material',
+        name: 'Material / Fabric',
+        value_type: 'single_line_text_field',
+        description: 'Fabric composition or material (e.g. 100% Cotton Ankara Wax Print)',
+        sort_order: 0
+    }
+];
+
+function isPubliclyActiveProduct(p) {
+    if (!p) return false;
+    const st = String(p.status || 'active').toLowerCase().trim();
+    return st !== 'draft' && st !== 'archived';
+}
+
+function computeProductStockState(product, variants = []) {
+    const validVariants = Array.isArray(variants) ? variants : [];
+    if (validVariants.length > 0) {
+        const totalVariantStock = validVariants.reduce((sum, v) => sum + Math.max(0, parseInt(v.stock, 10) || 0), 0);
+        return {
+            in_stock: product.in_stock === false ? false : totalVariantStock > 0,
+            inventory_quantity: totalVariantStock,
+            has_variants: true
+        };
+    }
+    const rawQty = product.inventory_quantity !== null && product.inventory_quantity !== undefined
+        ? parseInt(product.inventory_quantity, 10)
+        : null;
+    return {
+        in_stock: product.in_stock !== false,
+        inventory_quantity: Number.isFinite(rawQty) ? rawQty : null,
+        has_variants: false
+    };
+}
+
 class ProductService {
     /**
      * Fetch products and compute facets dynamically based on filters.
@@ -18,8 +57,10 @@ class ProductService {
             const end = start + limit - 1;
             const { data, count, error } = await supabaseAnon
                 .from('products')
-                .select('id,title,handle,price,compare_at_price,images,order_method', { count: 'exact' })
+                .select('id,title,handle,price,compare_at_price,images,order_method,status,in_stock,inventory_quantity', { count: 'exact' })
                 .eq('product_type', filters.product_type)
+                .neq('status', 'draft')
+                .neq('status', 'archived')
                 .order('title', { ascending: true })
                 .range(start, end);
             if (error) throw new Error(error.message);
@@ -47,8 +88,38 @@ class ProductService {
             query = query.neq('product_type', 'fabric');
         }
 
-        let { data: allProducts, error } = await query;
+        let { data: rawProducts, error } = await query;
         if (error) throw new Error(error.message);
+
+        // Strictly hide draft and archived products from storefront listings
+        let allProducts = (rawProducts || []).filter(isPubliclyActiveProduct);
+
+        // Hydrate variant stock summary so cards & availability facets stay accurate
+        const productIds = allProducts.map(p => p.id).filter(Boolean);
+        const variantsByProduct = new Map();
+        if (productIds.length > 0) {
+            try {
+                const { data: allVariants } = await supabaseAnon
+                    .from('product_variants')
+                    .select('id,product_id,title,option1,option2,stock,sku,image')
+                    .in('product_id', productIds);
+                for (const v of (allVariants || [])) {
+                    if (!variantsByProduct.has(v.product_id)) variantsByProduct.set(v.product_id, []);
+                    variantsByProduct.get(v.product_id).push(v);
+                }
+            } catch (_) { /* product_variants optional */ }
+        }
+
+        allProducts = allProducts.map(p => {
+            const pVariants = variantsByProduct.get(p.id) || [];
+            const stockState = computeProductStockState(p, pVariants);
+            return {
+                ...p,
+                in_stock: stockState.in_stock,
+                inventory_quantity: stockState.inventory_quantity,
+                variants: pVariants
+            };
+        });
 
         // Robust image extractor
         const getFirstImg = (p) => {
@@ -164,7 +235,15 @@ class ProductService {
 
             if (baseMatchesForColor && Array.isArray(p.colors)) {
                 p.colors.forEach(c => {
-                    if (!facets.colors[c.label]) facets.colors[c.label] = { value: c.label, count: 0, image: c.image };
+                    if (!facets.colors[c.label]) {
+                        facets.colors[c.label] = {
+                            value: c.label,
+                            count: 0,
+                            hex: c.hex || '',
+                            swatch_image: c.swatch_image || '',
+                            image: c.image || ''
+                        };
+                    }
                     facets.colors[c.label].count++;
                 });
             }
@@ -231,28 +310,230 @@ class ProductService {
         return data || [];
     }
 
-    async getProductByHandle(handle) {
+    async getProductByHandle(handle, { includeDrafts = false } = {}) {
         const { data: product, error } = await supabaseAnon
             .from('products')
             .select('*')
             .eq('handle', handle)
-            .single();
+            .maybeSingle();
         if (error) throw new Error(error.message);
-
-        // Fetch variants if product exists
-        if (product) {
-            const { data: variants, error: variantsError } = await supabaseAnon
-                .from('product_variants')
-                .select('*')
-                .eq('product_id', product.id);
-
-            if (variantsError) {
-                console.error(`product_variants fetch failed for product ${product.id}:`, variantsError.message);
-            }
-            product.variants = variants || [];
+        if (!product) return null;
+        if (!includeDrafts && !isPubliclyActiveProduct(product)) {
+            return null;
         }
 
+        // Fetch variants and metafields in parallel
+        const [variantsRes, metafields] = await Promise.all([
+            supabaseAnon
+                .from('product_variants')
+                .select('*')
+                .eq('product_id', product.id)
+                .order('id', { ascending: true }),
+            this.getProductMetafields(product.id).catch(() => [])
+        ]);
+
+        if (variantsRes.error) {
+            console.error(`product_variants fetch failed for product ${product.id}:`, variantsRes.error.message);
+        }
+        const variants = variantsRes.data || [];
+        const stockState = computeProductStockState(product, variants);
+
+        product.variants = variants;
+        product.in_stock = stockState.in_stock;
+        product.inventory_quantity = stockState.inventory_quantity;
+        product.metafields = metafields;
+
         return product;
+    }
+
+    // ── Shopify-style Metafield Definitions & Product Values ────────────────
+    async getMetafieldDefinitions() {
+        try {
+            const { data, error } = await supabaseAdmin
+                .from('metafield_definitions')
+                .select('*')
+                .eq('owner_type', 'product')
+                .order('sort_order', { ascending: true })
+                .order('id', { ascending: true });
+            if (!error && Array.isArray(data)) {
+                return data.length > 0 ? data : DEFAULT_METAFIELD_DEFINITIONS;
+            }
+        } catch (_) { /* table may not be migrated yet; fallback to theme_sections */ }
+
+        try {
+            const theme = await this.getTheme();
+            const stored = theme?.sections?.metafield_definitions?.settings?.definitions;
+            if (Array.isArray(stored) && stored.length > 0) return stored;
+        } catch (_) { /* ignore */ }
+
+        return DEFAULT_METAFIELD_DEFINITIONS;
+    }
+
+    async saveMetafieldDefinition(input) {
+        const name = String(input?.name || '').trim();
+        if (!name) throw new Error('Metafield name is required');
+        const key = String(input?.key || name)
+            .toLowerCase()
+            .replace(/[^a-z0-9_]+/g, '_')
+            .replace(/^_+|_+$/g, '')
+            .slice(0, 60);
+        if (!key) throw new Error('Valid metafield key is required');
+
+        const allowedTypes = new Set([
+            'single_line_text_field',
+            'multi_line_text_field',
+            'number_integer',
+            'boolean',
+            'url',
+            'list.single_line_text_field'
+        ]);
+        const value_type = allowedTypes.has(input?.value_type) ? input.value_type : 'single_line_text_field';
+        const namespace = String(input?.namespace || 'custom').toLowerCase().replace(/[^a-z0-9_]+/g, '') || 'custom';
+        const description = String(input?.description || '').trim().slice(0, 240);
+
+        // Try dedicated table first
+        try {
+            const { data, error } = await supabaseAdmin
+                .from('metafield_definitions')
+                .upsert([{
+                    owner_type: 'product',
+                    namespace,
+                    key,
+                    name,
+                    value_type,
+                    description
+                }], { onConflict: 'owner_type,namespace,key' })
+                .select()
+                .single();
+            if (!error && data) return data;
+        } catch (_) { /* fall back to theme_sections */ }
+
+        // Fallback storage in theme_sections so feature works immediately before SQL migration
+        const theme = await this.getTheme();
+        if (!theme.sections) theme.sections = {};
+        const existing = await this.getMetafieldDefinitions();
+        const filtered = existing.filter(d => !(d.namespace === namespace && d.key === key));
+        const record = {
+            id: `def-${namespace}-${key}`,
+            owner_type: 'product',
+            namespace,
+            key,
+            name,
+            value_type,
+            description,
+            sort_order: filtered.length
+        };
+        filtered.push(record);
+        theme.sections.metafield_definitions = {
+            type: 'metafield_definitions',
+            enabled: true,
+            settings: { definitions: filtered }
+        };
+        await this.updateTheme(theme);
+        return record;
+    }
+
+    async deleteMetafieldDefinition(idOrKey) {
+        const target = String(idOrKey || '').trim();
+        if (!target) throw new Error('Definition ID is required');
+
+        try {
+            const isNumeric = /^\d+$/.test(target);
+            const q = supabaseAdmin.from('metafield_definitions').delete();
+            const { error } = isNumeric ? await q.eq('id', Number(target)) : await q.eq('key', target);
+            if (!error) return { success: true };
+        } catch (_) { /* fall back to theme_sections */ }
+
+        const theme = await this.getTheme();
+        const existing = await this.getMetafieldDefinitions();
+        const next = existing.filter(d => String(d.id) !== target && d.key !== target);
+        if (!theme.sections) theme.sections = {};
+        theme.sections.metafield_definitions = {
+            type: 'metafield_definitions',
+            enabled: true,
+            settings: { definitions: next }
+        };
+        await this.updateTheme(theme);
+        return { success: true };
+    }
+
+    async getProductMetafields(productId) {
+        const numericId = Number(productId);
+        if (!Number.isInteger(numericId) || numericId <= 0) return [];
+
+        const [defs, rowsRes] = await Promise.all([
+            this.getMetafieldDefinitions(),
+            supabaseAdmin
+                .from('metafields')
+                .select('*')
+                .eq('owner_type', 'product')
+                .eq('owner_id', numericId)
+        ]);
+
+        const rows = (!rowsRes.error && Array.isArray(rowsRes.data)) ? rowsRes.data : [];
+        const defMap = new Map(defs.map(d => [`${d.namespace}.${d.key}`, d]));
+
+        return rows
+            .filter(r => r && r.value !== null && r.value !== undefined && String(r.value).trim() !== '')
+            .map(r => {
+                const def = defMap.get(`${r.namespace || 'custom'}.${r.key}`);
+                return {
+                    id: r.id,
+                    namespace: r.namespace || 'custom',
+                    key: r.key,
+                    name: def ? def.name : r.key.replace(/_/g, ' ').replace(/\b\w/g, ch => ch.toUpperCase()),
+                    value: r.value,
+                    value_type: r.value_type || (def ? def.value_type : 'single_line_text_field')
+                };
+            });
+    }
+
+    async saveProductMetafields(productId, entries) {
+        const numericId = Number(productId);
+        if (!Number.isInteger(numericId) || numericId <= 0) {
+            throw new Error('Valid product ID is required');
+        }
+        const list = Array.isArray(entries) ? entries : [];
+        const toUpsert = [];
+        const toDeleteKeys = [];
+
+        for (const item of list) {
+            const namespace = String(item?.namespace || 'custom').trim() || 'custom';
+            const key = String(item?.key || '').trim();
+            if (!key) continue;
+            const value = item?.value === null || item?.value === undefined ? '' : String(item.value).trim();
+            if (value === '') {
+                toDeleteKeys.push({ namespace, key });
+            } else {
+                toUpsert.push({
+                    owner_type: 'product',
+                    owner_id: numericId,
+                    namespace,
+                    key,
+                    value,
+                    value_type: item?.value_type || 'single_line_text_field'
+                });
+            }
+        }
+
+        if (toUpsert.length > 0) {
+            const { error } = await supabaseAdmin
+                .from('metafields')
+                .upsert(toUpsert, { onConflict: 'owner_type,owner_id,namespace,key' });
+            if (error) throw new Error('Failed to save metafields: ' + error.message);
+        }
+
+        for (const d of toDeleteKeys) {
+            await supabaseAdmin
+                .from('metafields')
+                .delete()
+                .eq('owner_type', 'product')
+                .eq('owner_id', numericId)
+                .eq('namespace', d.namespace)
+                .eq('key', d.key);
+        }
+
+        return this.getProductMetafields(numericId);
     }
 
     async getTheme() {
@@ -343,7 +624,7 @@ class ProductService {
     async getSaleStats() {
         const { data, error } = await supabaseAnon
             .from('products')
-            .select('id, compare_at_price, price, product_type')
+            .select('id, compare_at_price, price, product_type, status')
             .gt('compare_at_price', 0);
 
         if (error) throw new Error(error.message);
@@ -352,6 +633,7 @@ class ProductService {
         const discountPercents = [];
 
         for (const p of (data || [])) {
+            if (!isPubliclyActiveProduct(p)) continue;
             if ((p.product_type || '').toLowerCase() === 'fabric') continue;
             const price = parseFloat(p.price) || 0;
             const compareAt = parseFloat(p.compare_at_price) || 0;

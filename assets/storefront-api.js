@@ -107,16 +107,20 @@ async function loadShopProducts() {
                 </h3>
                 ${colors.length > 0 ? `
                 <div class="card-color-swatches" style="display:flex;justify-content:center;gap:6px;margin:8px 0;">
-                    ${colors.map((c, i) => `
+                    ${colors.map((c, i) => {
+                        const bgStyle = c.swatch_image
+                            ? `background:url('${escapeInlineJs(c.swatch_image)}') center/cover no-repeat;`
+                            : `background:${c.hex || '#800020'};`;
+                        return `
                         <span 
                             class="card-swatch" 
                             title="${c.label}"
-                            data-image="${c.image}"
+                            data-image="${c.image || ''}"
                             data-handle="${product.handle}"
-                            style="width:16px;height:16px;border-radius:50%;background:${c.hex};border:2px solid ${i === 0 ? '#1a1a1a' : '#ddd'};cursor:pointer;display:inline-block;"
-                            onclick="swapCardImage(this, '${c.image}', '${product.handle}')"
-                        ></span>
-                    `).join('')}
+                            style="width:18px;height:18px;border-radius:50%;${bgStyle}border:2px solid ${i === 0 ? '#1a1a1a' : '#ddd'};cursor:pointer;display:inline-block;"
+                            onclick="swapCardImage(this, '${escapeInlineJs(c.image || '')}', '${product.handle}')"
+                        ></span>`;
+                    }).join('')}
                 </div>` : ''}
                 <div class="product__card--price clean-price" style="margin-top: 5px;">
                     <span class="current__price" data-raw-price="${product.price}">${window.AnkaraCurrency ? window.AnkaraCurrency.convertAndFormat(product.price) : price.toFixed(2)}</span>
@@ -334,6 +338,256 @@ function setupShopFilters() {
 }
 
 // =============================================
+// VARIANT, STOCK, METAFIELD & RECENTLY VIEWED HELPERS
+// =============================================
+function escapeHtmlStr(str) {
+    return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function findMatchingVariant(product, size, color) {
+    const variants = Array.isArray(product?.variants) ? product.variants : [];
+    if (!variants.length) return null;
+    const s = String(size || '').trim().toLowerCase();
+    const c = String(color || '').trim().toLowerCase();
+
+    return variants.find(v => {
+        const opt1 = String(v.option1 || '').trim().toLowerCase();
+        const opt2 = String(v.option2 || '').trim().toLowerCase();
+        const parts = String(v.title || '').toLowerCase().split(/\s*\/\s*/).map(x => x.trim()).filter(Boolean);
+        const tokens = new Set([opt1, opt2, ...parts].filter(Boolean));
+        const sizeMatch = !s || s === 'made-to-measure' || tokens.has(s);
+        const colorMatch = !c || tokens.has(c);
+        return sizeMatch && colorMatch;
+    }) || null;
+}
+
+function getSelectionStockState(product, size, color, isMadeToMeasure) {
+    if (!product) return { available: false, maxStock: 0, variant: null, label: 'Sold out', statusClass: 'status-sold-out' };
+    if (isMadeToMeasure) {
+        return {
+            available: true,
+            maxStock: null,
+            variant: null,
+            label: 'Made-to-Measure — Custom tailored to order',
+            statusClass: 'status-in-stock'
+        };
+    }
+
+    const variants = Array.isArray(product.variants) ? product.variants : [];
+    if (variants.length > 0) {
+        const matched = findMatchingVariant(product, size, color);
+        if (matched) {
+            const stock = Math.max(0, parseInt(matched.stock, 10) || 0);
+            if (stock <= 0) {
+                return { available: false, maxStock: 0, variant: matched, label: 'Sold out in this option', statusClass: 'status-sold-out' };
+            }
+            if (stock <= 5) {
+                return { available: true, maxStock: stock, variant: matched, label: `Only ${stock} left in stock`, statusClass: 'status-low-stock' };
+            }
+            return { available: true, maxStock: stock, variant: matched, label: 'In stock', statusClass: 'status-in-stock' };
+        }
+    }
+
+    if (product.in_stock === false) {
+        return { available: false, maxStock: 0, variant: null, label: 'Sold out', statusClass: 'status-sold-out' };
+    }
+    const invQty = parseInt(product.inventory_quantity, 10);
+    if (Number.isFinite(invQty) && invQty > 0) {
+        if (invQty <= 5) {
+            return { available: true, maxStock: invQty, variant: null, label: `Only ${invQty} left in stock`, statusClass: 'status-low-stock' };
+        }
+        return { available: true, maxStock: invQty, variant: null, label: 'In stock', statusClass: 'status-in-stock' };
+    }
+    return { available: true, maxStock: null, variant: null, label: 'In stock', statusClass: 'status-in-stock' };
+}
+
+function syncProductUrlState(product, variant, colorLabel) {
+    if (!product || !window.history || typeof window.history.replaceState !== 'function') return;
+    try {
+        const url = new URL(window.location.href);
+        if (variant && variant.id) {
+            url.searchParams.set('variant', String(variant.id));
+            url.searchParams.delete('color');
+        } else if (colorLabel) {
+            url.searchParams.set('color', colorLabel);
+            url.searchParams.delete('variant');
+        }
+        window.history.replaceState({}, '', url.pathname + url.search);
+        const waShareEl = document.getElementById('product-share-whatsapp');
+        if (waShareEl) {
+            const shareText = `Check out ${product.title} from Mary Humphrey Wear: ${window.location.href}`;
+            waShareEl.href = `https://wa.me/?text=${encodeURIComponent(shareText)}`;
+        }
+    } catch (_) { /* ignore URL errors */ }
+}
+
+function updateProductVariantUI(updateUrl = true) {
+    const product = window._currentProduct;
+    if (!product) return;
+
+    const selectedSize = window._selectedSize || '';
+    const selectedColor = window._selectedColor || '';
+    const isMtm = Boolean(window._madeToMeasure) || selectedSize === 'Made-to-Measure';
+    const isFabricProduct = (product.product_type || '').toLowerCase() === 'fabric';
+    const variants = Array.isArray(product.variants) ? product.variants : [];
+
+    // 1. Mark sold-out sizes for the currently selected colour
+    document.querySelectorAll('#size-options .size-btn:not(.size-btn--mtm)').forEach(btn => {
+        const sz = btn.dataset.size || btn.textContent.trim();
+        let soldOut = false;
+        if (variants.length > 0) {
+            const v = findMatchingVariant(product, sz, selectedColor);
+            if (v) soldOut = (parseInt(v.stock, 10) || 0) <= 0;
+        } else if (product.in_stock === false) {
+            soldOut = true;
+        }
+        btn.classList.toggle('is-sold-out', soldOut);
+        btn.title = soldOut ? `${sz} — Sold out` : `Select size ${sz}`;
+    });
+
+    // 2. Mark colours that are completely sold out across all standard sizes
+    if (variants.length > 0) {
+        document.querySelectorAll('#colour-options .swatch-btn').forEach(btn => {
+            const colLabel = btn.getAttribute('aria-label') || btn.title || '';
+            const colLower = colLabel.toLowerCase();
+            const colVariants = variants.filter(v => {
+                const opt2 = String(v.option2 || '').toLowerCase();
+                const parts = String(v.title || '').toLowerCase().split(/\s*\/\s*/).map(x => x.trim());
+                return opt2 === colLower || parts.includes(colLower);
+            });
+            const allOut = colVariants.length > 0 && colVariants.every(v => (parseInt(v.stock, 10) || 0) <= 0);
+            btn.classList.toggle('is-sold-out', allOut);
+        });
+    }
+
+    // 3. Resolve stock state for current selection
+    const state = getSelectionStockState(product, selectedSize, selectedColor, isMtm);
+    window._activeVariant = state.variant || null;
+    window._activeMaxStock = state.maxStock;
+    window._activeSelectionAvailable = state.available;
+
+    // 4. Stock indicator badge
+    const stockEl = document.getElementById('dyn-stock-status');
+    if (stockEl) {
+        let displayLabel = state.label;
+        if (!state.available && !isFabricProduct) {
+            displayLabel = `${state.label} — Made-to-Measure available`;
+        }
+        stockEl.className = `product-stock-status is-visible ${state.statusClass}`;
+        stockEl.innerHTML = `<span class="product-stock-dot" aria-hidden="true"></span><span>${escapeHtmlStr(displayLabel)}</span>`;
+    }
+
+    // 5. Clamp quantity input to maxStock
+    const qtyInput = document.getElementById('product-quantity-display');
+    if (qtyInput && state.maxStock && !isMtm) {
+        const curQty = parseInt(qtyInput.value, 10) || 1;
+        if (curQty > state.maxStock) qtyInput.value = String(Math.max(1, state.maxStock));
+    }
+
+    // 6. Toggle Add to Bag / Buy It Now / Sticky buttons
+    const addBtn = document.querySelector('.btn-add-to-cart');
+    const buyBtn = document.querySelector('.btn-buy-now');
+    const stickyBtn = document.querySelector('.sticky-add-btn');
+
+    if (addBtn) {
+        addBtn.disabled = !state.available;
+        addBtn.textContent = state.available ? (isMtm ? 'Add Made-to-Measure to bag' : 'Add to bag') : 'Sold out';
+    }
+    if (buyBtn) {
+        buyBtn.disabled = !state.available;
+        buyBtn.textContent = state.available ? 'Buy it now' : 'Unavailable';
+    }
+    if (stickyBtn) {
+        stickyBtn.disabled = !state.available;
+        stickyBtn.textContent = state.available ? 'Add to Bag' : 'Sold Out';
+    }
+
+    // 7. Keep URL in sync with selected variant / colour
+    if (updateUrl) {
+        syncProductUrlState(product, state.variant, selectedColor);
+    }
+}
+
+function recordRecentlyViewed(product) {
+    if (!product || !product.handle) return;
+    try {
+        const key = 'mhw_recently_viewed';
+        const existing = JSON.parse(localStorage.getItem(key) || '[]');
+        const entry = {
+            handle: product.handle,
+            title: product.title,
+            price: product.price,
+            compare_at_price: product.compare_at_price || null,
+            image: (Array.isArray(product.images) && product.images[0]) || 'assets/DSC02676.jpg',
+            hoverImage: (Array.isArray(product.images) && product.images[1]) || null,
+            in_stock: product.in_stock !== false
+        };
+        const updated = [entry, ...existing.filter(x => x && x.handle !== product.handle)].slice(0, 8);
+        localStorage.setItem(key, JSON.stringify(updated));
+    } catch (_) { /* ignore storage errors */ }
+}
+
+function renderRecentlyViewed(currentHandle) {
+    const section = document.getElementById('recently-viewed-section');
+    const grid = document.getElementById('recently-viewed-grid');
+    if (!section || !grid) return;
+    try {
+        const saved = JSON.parse(localStorage.getItem('mhw_recently_viewed') || '[]');
+        const items = saved.filter(p => p && p.handle && p.handle !== currentHandle).slice(0, 4);
+        if (!items.length) {
+            section.style.display = 'none';
+            return;
+        }
+        section.style.display = 'block';
+        grid.innerHTML = items.map(p => {
+            const hoverTag = p.hoverImage
+                ? `<img class="product__card--thumbnail__img product__secondary--img" src="${escapeHtmlStr(p.hoverImage)}" alt="${escapeHtmlStr(p.title)}" loading="lazy">`
+                : '';
+            const priceStr = window.AnkaraCurrency ? window.AnkaraCurrency.convertAndFormat(p.price) : `KSh ${parseFloat(p.price || 0).toLocaleString()}`;
+            return `
+            <article class="product__card clean-card">
+                <div class="product__card--thumbnail clean-card-thumbnail">
+                    <a class="product__card--thumbnail__link display-block" href="/product/${encodeURIComponent(p.handle)}">
+                        <img class="product__card--thumbnail__img product__primary--img" src="${escapeHtmlStr(p.image)}" alt="${escapeHtmlStr(p.title)}" loading="lazy">
+                        ${hoverTag}
+                    </a>
+                </div>
+                <div class="product__card--content clean-card-content">
+                    <h3 class="product__card--title clean-title">
+                        <a href="/product/${encodeURIComponent(p.handle)}">${escapeHtmlStr(p.title)}</a>
+                    </h3>
+                    <div class="product__card--price clean-price">
+                        <span class="current__price" data-raw-price="${p.price}">${escapeHtmlStr(priceStr)}</span>
+                    </div>
+                </div>
+            </article>`;
+        }).join('');
+    } catch (_) {
+        section.style.display = 'none';
+    }
+}
+
+function formatMetafieldValue(mf) {
+    const raw = String(mf.value || '').trim();
+    if (!raw) return '';
+    if (mf.value_type === 'boolean') {
+        return raw.toLowerCase() === 'true' ? 'Yes' : 'No';
+    }
+    if (mf.value_type === 'url' && /^https?:\/\//i.test(raw)) {
+        return `<a href="${escapeHtmlStr(raw)}" target="_blank" rel="noopener noreferrer" style="color:#800020;text-decoration:underline;">${escapeHtmlStr(raw)}</a>`;
+    }
+    if (mf.value_type === 'multi_line_text_field') {
+        return escapeHtmlStr(raw).replace(/\n/g, '<br>');
+    }
+    return escapeHtmlStr(raw);
+}
+
+// =============================================
 // PRODUCT PAGE — Load single product details
 // =============================================
 async function loadProductDetails() {
@@ -347,14 +601,20 @@ async function loadProductDetails() {
     if (!handle) {
         const pathSegments = window.location.pathname.split('/').filter(Boolean);
         const lastSeg = pathSegments[pathSegments.length - 1];
-        if (lastSeg && lastSeg !== 'product.html' && lastSeg !== 'product') {
-            handle = lastSeg;
+        if (lastSeg && lastSeg !== 'product.html' && lastSeg !== 'product' && lastSeg !== 'products') {
+            handle = decodeURIComponent(lastSeg);
         }
     }
 
     let product = null;
 
-    if (handle) {
+    // 1. Use server-preloaded product immediately if available (zero extra round-trip)
+    if (window.__PRELOADED_PRODUCT__ && (!handle || window.__PRELOADED_PRODUCT__.handle === handle)) {
+        product = window.__PRELOADED_PRODUCT__;
+    }
+
+    // 2. Otherwise fetch from API by handle
+    if (!product && handle) {
         try {
             const res = await fetch(`/api/products/${encodeURIComponent(handle)}`);
             if (res.ok) {
@@ -365,29 +625,20 @@ async function loadProductDetails() {
         }
     }
 
-    // Fallback: If no handle provided or product not found by handle, load first active product
+    // 3. Proper Shopify-style 404 state — never silently substitute a different product!
     if (!product) {
-        try {
-            const res = await fetch('/api/products?limit=1');
-            if (res.ok) {
-                const data = await res.json();
-                if (data.products && data.products.length > 0) {
-                    product = data.products[0];
-                    // Fetch full product details including variants
-                    const detailRes = await fetch(`/api/products/${encodeURIComponent(product.handle)}`);
-                    if (detailRes.ok) {
-                        product = await detailRes.json();
-                    }
-                }
-            }
-        } catch (e) {
-            console.error('Failed to load fallback product details:', e);
+        document.title = 'Product Not Found – Mary Humphrey Wear';
+        const wrapper = document.querySelector('.product__details--wrapper');
+        if (wrapper) {
+            wrapper.innerHTML = `
+                <div class="product-not-found-state">
+                    <h2>Product Not Found</h2>
+                    <p>This piece may have sold out, been moved, or is no longer available.</p>
+                    <a href="/shop" class="primary__btn" style="display:inline-flex;align-items:center;justify-content:center;padding:1.2rem 2.8rem;text-decoration:none;">Browse All Products</a>
+                </div>`;
         }
-    }
-
-    if (!product) {
-        const titleEl = document.getElementById('dyn-product-title');
-        if (titleEl) titleEl.innerText = 'Product Not Found';
+        const bcActive = document.getElementById('dyn-product-title-bc-active');
+        if (bcActive) bcActive.innerText = 'Not Found';
         const section = document.querySelector('.product__details--section');
         if (section) section.classList.remove('is-loading');
         return;
@@ -397,20 +648,27 @@ async function loadProductDetails() {
     window._currentProduct = product;
     window.dispatchEvent(new CustomEvent('productLoaded', { detail: product }));
 
-    // Basic info
-    document.title = `${product.title} — Mary Humphrey African Wear`;
+    // Basic info & SEO title fallback
+    document.title = product.seo_title || `${product.title} — Mary Humphrey Wear`;
     const titleEl = document.getElementById('dyn-product-title');
     if (titleEl) titleEl.innerText = product.title;
     const bcTitle = document.getElementById('dyn-product-title-bc');
     if (bcTitle) bcTitle.innerText = product.title;
     const bcActive = document.getElementById('dyn-product-title-bc-active');
     if (bcActive) bcActive.innerText = product.title;
+
     const renderPrice = () => {
-        const priceText = window.AnkaraCurrency ? window.AnkaraCurrency.convertAndFormat(product.price) : `£${parseFloat(product.price).toFixed(2)}`;
+        const priceNum = parseFloat(product.price) || 0;
+        const compareNum = parseFloat(product.compare_at_price) || 0;
+        const priceText = window.AnkaraCurrency ? window.AnkaraCurrency.convertAndFormat(priceNum) : `KSh ${priceNum.toLocaleString()}`;
         let html = `<span class="current-price-val">${priceText}</span>`;
-        if (product.compare_at_price && parseFloat(product.compare_at_price) > parseFloat(product.price)) {
-            const compareText = window.AnkaraCurrency ? window.AnkaraCurrency.convertAndFormat(product.compare_at_price) : `£${parseFloat(product.compare_at_price).toFixed(2)}`;
+        if (compareNum > priceNum && priceNum > 0) {
+            const compareText = window.AnkaraCurrency ? window.AnkaraCurrency.convertAndFormat(compareNum) : `KSh ${compareNum.toLocaleString()}`;
+            const pct = Math.round(((compareNum - priceNum) / compareNum) * 100);
             html += `<span class="compare-price-val">${compareText}</span>`;
+            if (pct > 0 && pct < 100) {
+                html += `<span class="product-sale-pill">-${pct}%</span>`;
+            }
         }
         const priceBox = document.getElementById('dyn-product-price');
         if (priceBox) priceBox.innerHTML = html;
@@ -447,35 +705,60 @@ async function loadProductDetails() {
         gallery.innerHTML = product.images.map((img, i) => `
             <img 
                 src="${img}" 
-                alt="${product.title} image ${i + 1}"
+                alt="${escapeHtmlStr(product.title)} image ${i + 1}"
                 class="${i === 0 ? 'active' : ''}"
                 onclick="swapMainImage(this,'${escapeInlineJs(img)}')"
             >
         `).join('');
     }
 
-    // Color swatches
+    // Resolve initial ?variant= or ?color= or first in-stock variant
+    const urlVariantId = params.get('variant');
+    const urlColor = params.get('color');
+    const variants = Array.isArray(product.variants) ? product.variants : [];
+    let preselectedVariant = null;
+    if (urlVariantId && variants.length) {
+        preselectedVariant = variants.find(v => String(v.id) === String(urlVariantId)) || null;
+    }
+    if (!preselectedVariant && variants.length && !urlColor) {
+        preselectedVariant = variants.find(v => (parseInt(v.stock, 10) || 0) > 0) || variants[0];
+    }
+
+    // Color swatches (Shopify-style: dedicated fabric swatch image first, hex colour fallback second)
     const colourContainer = document.getElementById('colour-options');
+    const colourSection = colourContainer ? colourContainer.closest('.variant-section') : null;
     if (colourContainer && product.colors && product.colors.length > 0) {
-        const urlColor = params.get('color');
+        if (colourSection) colourSection.style.display = '';
         let initialColorIndex = 0;
-        if (urlColor) {
-            const foundIndex = product.colors.findIndex(c => c.label.toLowerCase() === urlColor.toLowerCase());
+        const targetColor = (preselectedVariant && preselectedVariant.option2) || urlColor;
+        if (targetColor) {
+            const foundIndex = product.colors.findIndex(c => c.label.toLowerCase() === String(targetColor).toLowerCase());
             if (foundIndex !== -1) initialColorIndex = foundIndex;
         }
 
         const fallbackImg = (product.images && product.images[0]) || '';
-        colourContainer.innerHTML = product.colors.map((c, i) => `
+        colourContainer.innerHTML = product.colors.map((c, i) => {
+            const linkedPhoto = c.image || c.swatch_image || fallbackImg;
+            let swatchInner = '';
+            if (c.swatch_image) {
+                swatchInner = `<img src="${escapeHtmlStr(c.swatch_image)}" alt="${escapeHtmlStr(c.label)}" class="swatch-img">`;
+            } else if (c.hex) {
+                swatchInner = `<span class="swatch-hex-dot" style="background:${escapeHtmlStr(c.hex)};"></span>`;
+            } else {
+                swatchInner = `<img src="${escapeHtmlStr(linkedPhoto)}" alt="${escapeHtmlStr(c.label)}" class="swatch-img">`;
+            }
+            return `
             <button 
+                type="button"
                 class="swatch-btn ${i === initialColorIndex ? 'active' : ''}"
-                aria-label="${c.label}"
+                aria-label="${escapeHtmlStr(c.label)}"
                 aria-pressed="${i === initialColorIndex ? 'true' : 'false'}"
-                onclick="selectColor(this,'${escapeInlineJs(c.image || fallbackImg)}','${escapeInlineJs(c.label)}')"
-                title="${c.label}"
+                onclick="selectColor(this,'${escapeInlineJs(linkedPhoto)}','${escapeInlineJs(c.label)}')"
+                title="${escapeHtmlStr(c.label)}"
             >
-                <img src="${c.image || fallbackImg}" alt="${c.label}" class="swatch-img">
-            </button>
-        `).join('');
+                ${swatchInner}
+            </button>`;
+        }).join('');
         window._selectedColor = product.colors[initialColorIndex].label;
 
         // Update label text
@@ -486,28 +769,35 @@ async function loadProductDetails() {
         if (stickyColor) stickyColor.innerText = `Colour: ${product.colors[initialColorIndex].label}`;
 
         // Ensure main image matches the selected color initially
-        if (product.colors[initialColorIndex].image) {
+        const initPhoto = product.colors[initialColorIndex].image;
+        if (initPhoto) {
             const mainImgEl = document.getElementById('dyn-product-image');
-            if (mainImgEl) mainImgEl.src = product.colors[initialColorIndex].image;
+            if (mainImgEl) mainImgEl.src = initPhoto;
         }
+    } else if (colourSection) {
+        colourSection.style.display = 'none';
+        window._selectedColor = '';
     }
 
     // Reset made-to-measure state on product load
     const hasStandardSizes = Array.isArray(product.sizes) && product.sizes.length > 0;
     window._madeToMeasure = false;
-    window._lastStandardSize = hasStandardSizes ? product.sizes[0] : 'One Size';
+    const initialSize = (preselectedVariant && preselectedVariant.option1 && hasStandardSizes && product.sizes.some(s => s.toLowerCase() === String(preselectedVariant.option1).toLowerCase()))
+        ? product.sizes.find(s => s.toLowerCase() === String(preselectedVariant.option1).toLowerCase())
+        : (hasStandardSizes ? product.sizes[0] : 'One Size');
+    window._lastStandardSize = initialSize;
     const isFabricProduct = (product.product_type || '').toLowerCase() === 'fabric';
 
     // Size buttons
     const sizeContainer = document.getElementById('size-options');
     if (sizeContainer && (hasStandardSizes || !isFabricProduct)) {
-        const standardBtns = hasStandardSizes ? product.sizes.map((size, i) => `
+        const standardBtns = hasStandardSizes ? product.sizes.map((size) => `
             <button 
                 type="button"
-                class="size-btn ${i === 0 ? 'active' : ''}" 
-                data-size="${size}"
+                class="size-btn ${size === initialSize ? 'active' : ''}" 
+                data-size="${escapeHtmlStr(size)}"
                 onclick="selectSize(this,'${escapeInlineJs(size)}')"
-            >${size}</button>
+            >${escapeHtmlStr(size)}</button>
         `).join('') : '';
 
         const mtmBtn = !isFabricProduct ? `
@@ -521,7 +811,7 @@ async function loadProductDetails() {
         ` : '';
 
         sizeContainer.innerHTML = standardBtns + mtmBtn;
-        window._selectedSize = hasStandardSizes ? product.sizes[0] : 'Made-to-Measure';
+        window._selectedSize = hasStandardSizes ? initialSize : 'Made-to-Measure';
         if (!hasStandardSizes && !isFabricProduct) {
             window._madeToMeasure = true;
         }
@@ -602,9 +892,13 @@ async function loadProductDetails() {
                     const stickySize = document.getElementById('sticky-selection-size');
                     if (stickySize) stickySize.innerText = `Size: ${restoreSize}`;
                 }
+                updateProductVariantUI(false);
             });
         }
     }
+
+    // Apply initial variant stock badges, sold-out pills, and button states
+    updateProductVariantUI(false);
 
     // Set sticky buy bar elements
     const stickyTitle = document.getElementById('sticky-product-title');
@@ -616,43 +910,57 @@ async function loadProductDetails() {
         stickyImg.alt = product.title;
     }
 
-    // Populate Tab Panels (Description, Details, Shipping)
+    // Populate Tab Panels (Description, Details + Metafields, Shipping)
     const tabDescription = document.getElementById('tab-description');
     if (tabDescription) {
         tabDescription.innerHTML = `
             <div>
-                ${product.description ? `<p>${product.description.replace(/\n/g, '</p><p>')}</p>` : '<p>No description available.</p>'}
+                ${product.description ? `<p>${escapeHtmlStr(product.description).replace(/\n/g, '</p><p>')}</p>` : '<p>No description available.</p>'}
             </div>
         `;
     }
 
     const tabDetails = document.getElementById('tab-details');
     if (tabDetails) {
+        const metafields = Array.isArray(product.metafields)
+            ? product.metafields.filter(mf => mf && mf.value !== null && mf.value !== undefined && String(mf.value).trim() !== '')
+            : [];
+
+        let metafieldsHtml = '';
+        if (metafields.length > 0) {
+            metafieldsHtml = `
+                <dl class="product-metafields-list">
+                    ${metafields.map(mf => `
+                        <div class="product-metafield-row">
+                            <dt>${escapeHtmlStr(mf.name || mf.key)}</dt>
+                            <dd>${formatMetafieldValue(mf)}</dd>
+                        </div>
+                    `).join('')}
+                </dl>`;
+        }
+
         const details = [];
-        // User-defined details / features (one per line)
         if (product.details && product.details.trim()) {
             product.details.trim().split(/\n/).map(line => line.trim()).filter(Boolean).forEach(line => {
-                details.push(`<li style="margin-bottom:6px;">${line}</li>`);
+                details.push(`<li style="margin-bottom:6px;">${escapeHtmlStr(line)}</li>`);
             });
-        } else {
-            // Fallback defaults if no custom details
-            if (product.product_type) details.push(`<li><strong>Category:</strong> ${product.product_type}</li>`);
-            if (product.vendor) details.push(`<li><strong>Brand:</strong> ${product.vendor}</li>`);
-            if (product.sizes && product.sizes.length) details.push(`<li><strong>Available Sizes:</strong> ${product.sizes.join(', ')}</li>`);
-            if (product.colors && product.colors.length) details.push(`<li><strong>Colours:</strong> ${product.colors.map(c => c.label).join(', ')}</li>`);
-            if (product.tags && product.tags.length) details.push(`<li><strong>Tags:</strong> ${product.tags.join(', ')}</li>`);
-            details.push('<li><strong>Material:</strong> 100% Cotton Ankara Wax Print</li>');
-            details.push('<li><strong>Care:</strong> Hand wash cold, hang dry</li>');
+        } else if (metafields.length === 0) {
+            if (product.product_type) details.push(`<li><strong>Category:</strong> ${escapeHtmlStr(product.product_type)}</li>`);
+            if (product.vendor) details.push(`<li><strong>Brand:</strong> ${escapeHtmlStr(product.vendor)}</li>`);
+            if (product.sizes && product.sizes.length) details.push(`<li><strong>Available Sizes:</strong> ${escapeHtmlStr(product.sizes.join(', '))}</li>`);
+            if (product.colors && product.colors.length) details.push(`<li><strong>Colours:</strong> ${escapeHtmlStr(product.colors.map(c => c.label).join(', '))}</li>`);
         }
-        tabDetails.innerHTML = `
-            <ul>
-                ${details.join('')}
-            </ul>
-        `;
+
+        const listHtml = details.length > 0 ? `<ul>${details.join('')}</ul>` : '';
+        tabDetails.innerHTML = (metafieldsHtml || listHtml)
+            ? `${metafieldsHtml}${listHtml}`
+            : '<p style="color:#777;">No additional product specifications listed.</p>';
     }
 
-    // Load related products from same collection
+    // Load related products & recently viewed
     loadRelatedProducts(product);
+    renderRecentlyViewed(product.handle);
+    recordRecentlyViewed(product);
 
     // Setup Share & Social Links (WhatsApp share + Instagram, Facebook, TikTok)
     const waShareEl = document.getElementById('product-share-whatsapp');
@@ -783,6 +1091,9 @@ window.selectColor = function (btn, image, label) {
     if (waLink && window._currentProduct) {
         waLink.href = buildTailorWhatsAppUrl(window._currentProduct.title, label);
     }
+
+    // Refresh variant stock, sold-out size pills, and URL state
+    updateProductVariantUI(true);
 };
 
 // Select a size on product page
@@ -813,6 +1124,7 @@ window.selectSize = function (btn, size) {
 
     const stickySize = document.getElementById('sticky-selection-size');
     if (stickySize) stickySize.innerText = `Size: ${size}`;
+    updateProductVariantUI(true);
     window.dispatchEvent(new CustomEvent('sizeSelected', { detail: size }));
 };
 
@@ -896,47 +1208,61 @@ window.openProductZoom = function (e, indexOverride) {
 };
 
 // =============================================
-// QUANTITY STEPPER (product page)
+// QUANTITY STEPPER (product page — respects variant/product stock cap)
 // =============================================
 window.changeQty = function (delta) {
     const input = document.getElementById('product-quantity-display');
     if (!input) return;
-    let qty = parseInt(input.value) || 1;
-    qty = Math.max(1, qty + delta);
+    let qty = parseInt(input.value, 10) || 1;
+    const maxCap = (!window._madeToMeasure && window._activeMaxStock) ? window._activeMaxStock : 99;
+    qty = Math.min(Math.max(1, qty + delta), maxCap);
     input.value = qty;
 };
 
 // =============================================
 // ADD TO CART (overrides product.html's handler)
 // =============================================
+function buildActiveCartPayload(product) {
+    const qtyInput = document.getElementById('product-quantity-display');
+    const qty = qtyInput ? parseInt(qtyInput.value, 10) || 1 : 1;
+    const size = window._selectedSize || (product.sizes && product.sizes[0]) || 'M';
+    const color = window._selectedColor || '';
+    const madeToMeasure = Boolean(window._madeToMeasure) || size === 'Made-to-Measure';
+    const colorObj = Array.isArray(product.colors)
+        ? product.colors.find(c => c.label.toLowerCase() === color.toLowerCase())
+        : null;
+    const activeImg = (colorObj && colorObj.image) || (product.images && product.images[0]) || '';
+
+    return {
+        id: product.handle,
+        title: product.title,
+        price: product.price,
+        image: activeImg,
+        qty,
+        size,
+        color,
+        variantId: window._activeVariant?.id || null,
+        maxStock: madeToMeasure ? null : (window._activeMaxStock || null),
+        madeToMeasure
+    };
+}
+
 window.addProductToCart = function (e) {
     if (e) { e.preventDefault(); e.stopPropagation(); }
     const product = window._currentProduct;
     if (!product) return;
+    if (window._activeSelectionAvailable === false) return;
 
-    const qtyInput = document.getElementById('product-quantity-display');
-    const qty = qtyInput ? parseInt(qtyInput.value) || 1 : 1;
-    const size = window._selectedSize || (product.sizes && product.sizes[0]) || 'M';
-    const color = window._selectedColor || '';
-    const madeToMeasure = window._madeToMeasure || false;
+    const payload = buildActiveCartPayload(product);
 
     if (typeof window.addToCart === 'function') {
         const btn = document.querySelector('[onclick*="addProductToCart"]');
         if (typeof window.simulateAdding === 'function') {
             window.simulateAdding(btn, () => {
-                window.addToCart({
-                    id: product.handle,
-                    title: product.title,
-                    price: product.price,
-                    image: (product.images && product.images[0]) || '',
-                    qty,
-                    size,
-                    color,
-                    madeToMeasure
-                });
+                window.addToCart(payload);
             });
         } else {
-            window.addToCart({ id: product.handle, title: product.title, price: product.price, image: (product.images && product.images[0]) || '', qty, size, color, madeToMeasure });
+            window.addToCart(payload);
         }
     }
 };
@@ -945,24 +1271,12 @@ window.buyProductNow = function (e) {
     if (e) { e.preventDefault(); e.stopPropagation(); }
     const product = window._currentProduct;
     if (!product) return;
+    if (window._activeSelectionAvailable === false) return;
 
-    const qtyInput = document.getElementById('product-quantity-display');
-    const qty = qtyInput ? parseInt(qtyInput.value) || 1 : 1;
-    const size = window._selectedSize || (product.sizes && product.sizes[0]) || 'M';
-    const color = window._selectedColor || '';
-    const madeToMeasure = window._madeToMeasure || false;
+    const payload = buildActiveCartPayload(product);
 
     if (typeof window.addToCart === 'function') {
-        window.addToCart({
-            id: product.handle,
-            title: product.title,
-            price: product.price,
-            image: (product.images && product.images[0]) || '',
-            qty,
-            size,
-            color,
-            madeToMeasure
-        });
+        window.addToCart(payload);
         window.location.href = '/checkout';
     }
 };

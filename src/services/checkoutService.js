@@ -89,7 +89,7 @@ async function resolveVerifiedCartItems(cart) {
     if (handles.length > 0) {
         const { data: handleProducts, error } = await supabaseAdmin
             .from('products')
-            .select('id, handle, title, price, images, in_stock, status')
+            .select('id, handle, title, price, images, in_stock, inventory_quantity, status')
             .in('handle', handles);
         if (error) {
             console.error('[Checkout] Product lookup by handle failed:', error.message);
@@ -105,7 +105,7 @@ async function resolveVerifiedCartItems(cart) {
     if (missingNumericIds.length > 0) {
         const { data: idProducts, error } = await supabaseAdmin
             .from('products')
-            .select('id, handle, title, price, images, in_stock, status')
+            .select('id, handle, title, price, images, in_stock, inventory_quantity, status')
             .in('id', missingNumericIds);
         if (!error && idProducts) {
             for (const p of idProducts) {
@@ -115,14 +115,14 @@ async function resolveVerifiedCartItems(cart) {
         }
     }
 
-    // Optional variant-level pricing lookup (when product_variants defines an override price)
+    // Fetch product_variants for stock & optional variant price verification
     const variantsByProductId = new Map();
     const matchedProductIds = Array.from(byId.keys());
     if (matchedProductIds.length > 0) {
         try {
             const { data: variants } = await supabaseAdmin
                 .from('product_variants')
-                .select('product_id, title, option1, option2, price')
+                .select('id, product_id, title, option1, option2, price, stock')
                 .in('product_id', matchedProductIds);
             for (const v of (variants || [])) {
                 if (!variantsByProductId.has(v.product_id)) {
@@ -131,7 +131,7 @@ async function resolveVerifiedCartItems(cart) {
                 variantsByProductId.get(v.product_id).push(v);
             }
         } catch (_) {
-            // product_variants table may be empty or optional — base product price is used
+            // product_variants table may be empty or optional — base product price/stock is used
         }
     }
 
@@ -148,7 +148,8 @@ async function resolveVerifiedCartItems(cart) {
             (Number.isInteger(Number(item?.product_id)) && byId.get(Number(item.product_id))) ||
             null;
 
-        if (!dbProduct || dbProduct.status === 'archived') {
+        const productStatus = String(dbProduct?.status || 'active').toLowerCase();
+        if (!dbProduct || productStatus === 'draft' || productStatus === 'archived') {
             throw createHttpError(
                 `Product "${item?.title || rawHandle || 'item'}" is no longer available. Please refresh your cart.`,
                 400
@@ -157,20 +158,57 @@ async function resolveVerifiedCartItems(cart) {
 
         const sizeStr = item?.size ? String(item.size).trim().slice(0, 40) : null;
         const colorStr = item?.color ? String(item.color).trim().slice(0, 60) : null;
+        const isMadeToMeasure = Boolean(item?.madeToMeasure) || (sizeStr && sizeStr.toLowerCase() === 'made-to-measure');
 
         let unitPrice = parseFloat(dbProduct.price);
         const productVariants = variantsByProductId.get(dbProduct.id) || [];
-        if (productVariants.length > 0 && (sizeStr || colorStr)) {
-            const matchedVariant = productVariants.find(v => {
-                const vPrice = parseFloat(v.price);
-                if (!Number.isFinite(vPrice) || vPrice <= 0) return false;
-                const opts = [v.title, v.option1, v.option2].filter(Boolean).map(s => String(s).toLowerCase());
-                const sizeMatch = !sizeStr || opts.some(o => o === sizeStr.toLowerCase() || o.includes(sizeStr.toLowerCase()));
-                const colorMatch = !colorStr || opts.some(o => o === colorStr.toLowerCase() || o.includes(colorStr.toLowerCase()));
-                return sizeMatch && colorMatch;
-            });
+        let matchedVariant = null;
+
+        if (productVariants.length > 0) {
+            const requestedVariantId = Number(item?.variantId || item?.variant_id);
+            if (Number.isInteger(requestedVariantId) && requestedVariantId > 0) {
+                matchedVariant = productVariants.find(v => Number(v.id) === requestedVariantId) || null;
+            }
+            if (!matchedVariant && (sizeStr || colorStr)) {
+                matchedVariant = productVariants.find(v => {
+                    const opt1 = String(v.option1 || '').toLowerCase();
+                    const opt2 = String(v.option2 || '').toLowerCase();
+                    const titleParts = String(v.title || '').toLowerCase().split(/\s*\/\s*/).map(s => s.trim()).filter(Boolean);
+                    const tokens = new Set([opt1, opt2, ...titleParts].filter(Boolean));
+                    const sizeMatch = !sizeStr || tokens.has(sizeStr.toLowerCase());
+                    const colorMatch = !colorStr || tokens.has(colorStr.toLowerCase());
+                    return sizeMatch && colorMatch;
+                }) || null;
+            }
             if (matchedVariant && parseFloat(matchedVariant.price) > 0) {
                 unitPrice = parseFloat(matchedVariant.price);
+            }
+        }
+
+        // Enforce stock availability on ready-made items (Made-to-Measure is tailored to order)
+        if (!isMadeToMeasure) {
+            if (matchedVariant) {
+                const varStock = Math.max(0, parseInt(matchedVariant.stock, 10) || 0);
+                const variantLabel = [colorStr, sizeStr].filter(Boolean).join(' / ') || matchedVariant.title;
+                if (varStock <= 0) {
+                    throw createHttpError(`"${dbProduct.title}" (${variantLabel}) is sold out.`, 400);
+                }
+                if (rawQty > varStock) {
+                    throw createHttpError(`Only ${varStock} left in stock for "${dbProduct.title}" (${variantLabel}).`, 400);
+                }
+            } else if (productVariants.length > 0) {
+                const totalVarStock = productVariants.reduce((sum, v) => sum + Math.max(0, parseInt(v.stock, 10) || 0), 0);
+                if (totalVarStock <= 0 || dbProduct.in_stock === false) {
+                    throw createHttpError(`"${dbProduct.title}" is currently sold out.`, 400);
+                }
+            } else {
+                if (dbProduct.in_stock === false) {
+                    throw createHttpError(`"${dbProduct.title}" is currently sold out.`, 400);
+                }
+                const invQty = parseInt(dbProduct.inventory_quantity, 10);
+                if (Number.isFinite(invQty) && invQty > 0 && rawQty > invQty) {
+                    throw createHttpError(`Only ${invQty} left in stock for "${dbProduct.title}".`, 400);
+                }
             }
         }
 
@@ -191,7 +229,7 @@ async function resolveVerifiedCartItems(cart) {
             unit_price: unitPrice,
             quantity: rawQty,
             image: (item?.image && String(item.image).slice(0, 500)) || dbImage || null,
-            made_to_measure: Boolean(item?.madeToMeasure)
+            made_to_measure: isMadeToMeasure
         });
     }
 
